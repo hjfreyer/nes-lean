@@ -180,6 +180,27 @@ zero. -/
   · simp_all; bv_decide
   · rename_i h; simp at h; simp only [h, if_false]; split <;> bv_decide
 
+/-! ## Flags after a compare, and the rest of the bit bookkeeping -/
+
+@[simp] theorem PSFlags.setZ_I (ps : UInt8) : (ps ||| PSFlags.zero) &&& PSFlags.interrupt = ps &&& PSFlags.interrupt := by
+  simp only [PSFlags.interrupt, PSFlags.zero]; bv_decide
+@[simp] theorem PSFlags.setN_I (ps : UInt8) :
+    (ps ||| PSFlags.negative) &&& PSFlags.interrupt = ps &&& PSFlags.interrupt := by
+  simp only [PSFlags.interrupt, PSFlags.negative]; bv_decide
+@[simp] theorem PSFlags.clrNZ_I (ps : UInt8) :
+    ps &&& ~~~(PSFlags.negative ||| PSFlags.zero) &&& PSFlags.interrupt = ps &&& PSFlags.interrupt := by
+  simp only [PSFlags.interrupt, PSFlags.negative, PSFlags.zero]; bv_decide
+@[simp] theorem PSFlags.setZ_Z (ps : UInt8) : (ps ||| PSFlags.zero) &&& PSFlags.zero = PSFlags.zero := by
+  simp only [PSFlags.zero]; bv_decide
+@[simp] theorem PSFlags.setN_Z (ps : UInt8) : (ps ||| PSFlags.negative) &&& PSFlags.zero = ps &&& PSFlags.zero := by
+  simp only [PSFlags.negative, PSFlags.zero]; bv_decide
+@[simp] theorem PSFlags.setC_Z (ps : UInt8) : (ps ||| PSFlags.carry) &&& PSFlags.zero = ps &&& PSFlags.zero := by
+  simp only [PSFlags.carry, PSFlags.zero]; bv_decide
+@[simp] theorem PSFlags.clrCNZ_Z (ps : UInt8) :
+    ps &&& ~~~(PSFlags.carry ||| PSFlags.negative ||| PSFlags.zero) &&& PSFlags.zero = 0 := by
+  simp only [PSFlags.carry, PSFlags.negative, PSFlags.zero]; bv_decide
+@[simp] theorem PSFlags.zero_ne_zero' : (0 = PSFlags.zero) = False := by decide
+
 /-- Work out one instruction of the bare machine. Pass the facts that pin down the
 instruction: the opcode and operand bytes, where the program counter is, and that the I
 flag is set. -/
