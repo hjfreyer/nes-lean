@@ -250,14 +250,6 @@ theorem Has.self (buttons : List UInt8) (c : Console) (h : c.ram.size = 0x800) :
   have : zeroRam[i]! = 0 := by unfold zeroRam; exact zeros_get _ i hi
   simp [this]
 
-/-- Play frames with the given buttons on pad 1. -/
-def _root_.NES.Console.play (s : Console) (pads : List UInt8) : Console :=
-  pads.foldl (fun s b => Console.runFrame { pad1 := b } s) s
-
-theorem _root_.NES.Console.play_nil (s : Console) : s.play [] = s := rfl
-theorem _root_.NES.Console.play_cons (s : Console) (b : UInt8) (r : List UInt8) :
-    s.play (b :: r) = (Console.runFrame { pad1 := b } s).play r := rfl
-
 /-- Soundness of `framesAny`: every real play of at most `n` frames with allowed buttons
 is `good` after each frame, if `ok` on a partial console makes all its consoles `good`. -/
 theorem framesAny_sound (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Partial → Bool)

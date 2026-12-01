@@ -69,6 +69,14 @@ def runFrame (inp : Input) (s : Console) : Console :=
     Apu.endFrame
   (run s).2
 
+/-- Play frames with the given buttons on pad 1. -/
+def play (s : Console) (pads : List UInt8) : Console :=
+  pads.foldl (fun s b => runFrame { pad1 := b } s) s
+
+theorem play_nil (s : Console) : s.play [] = s := rfl
+theorem play_cons (s : Console) (b : UInt8) (r : List UInt8) :
+    s.play (b :: r) = (runFrame { pad1 := b } s).play r := rfl
+
 /-- One turn of Mesen's main loop: run a frame, then act on the reset and power buttons
 if the frame sampled them as pressed. `inputs` is the stream of inputs in the order
 Mesen samples them (the lines of a movie file); the result is what is left of it.
