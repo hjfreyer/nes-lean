@@ -91,8 +91,57 @@ def partialFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat
       (← IO.getStdout).flush
   return 0
 
+/-- Run a program on the console and list the addresses it reads and writes. -/
+def runLog {α} : Prog α → Console → List UInt16 → List UInt16 → α × Console × List UInt16 × List UInt16
+  | .done a, c, rs, ws => (a, c, rs, ws)
+  | .getRegs k, c, rs, ws =>
+    runLog (k { a := c.cpu.a, x := c.cpu.x, y := c.cpu.y, sp := c.cpu.sp, pc := c.cpu.pc, ps := c.cpu.ps }) c rs ws
+  | .setRegs r k, c, rs, ws =>
+    let (_, c) := (Prog.setRegs r Prog.done).run c
+    runLog (k ()) c rs ws
+  | .read addr k, c, rs, ws => let (v, c) := Cpu.memoryRead addr c; runLog (k v) c (addr :: rs) ws
+  | .write addr v k, c, rs, ws => let (_, c) := Cpu.memoryWrite addr v c; runLog (k ()) c rs (addr :: ws)
+  | .cycle k, c, rs, ws => runLog (k c.cpu.cycleCount) c rs ws
+  | .takeNmi k, c, rs, ws => let (b, c) := liftHw Cpu.pollNmi c; runLog (k b) c rs ws
+  | .quirk q k, c, rs, ws => let (_, c) := (Prog.quirk q Prog.done).run c; runLog (k ()) c rs ws
+
+/-- From frame `start`, for `count` frames of the movie, print each instruction that reads
+or writes one of `watch`: frame, PC, whether it reads or writes, the address. -/
+def watchFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) (watch : List UInt16) : IO UInt32 := do
+  let pw : PowerOn := {}
+  let mut s := Console.powerOn cart pw {} (inputs.headD {})
+  let mut rest := inputs.drop skip
+  for _ in [1:start] do
+    let (r, s') := Console.advance cart pw (if rest.isEmpty then [{}] else rest) s
+    s := s'
+    rest := r
+  for f in [0:count] do
+    let polls := s.ctl.pollCounter
+    let frame := s.ppu.frameCount
+    s := { s with held := { s.held with next := rest.headD {} } }
+    for _ in [0:40000] do
+      if s.ppu.frameCount != frame then break
+      let pc := s.cpu.pc
+      let (_, c, rs, ws) := runLog Cpu.instr s [] []
+      s := c
+      for a in rs do
+        if watch.contains a then IO.println s!"{start + f} {pc} R {a}"
+      for a in ws do
+        if watch.contains a then IO.println s!"{start + f} {pc} W {a}"
+      if (liftHw Cpu.interruptDue s).1 then
+        s := (Cpu.irq.run s).2
+    s := (liftHw Apu.endFrame s).2
+    if s.ctl.pollCounter != polls then rest := rest.tail
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   match args with
+  | "--watch" :: rom :: movie :: skip :: start :: count :: watch =>
+    let file ← IO.FS.readBinFile rom
+    let inputs := (parseFm2 (← IO.FS.readFile movie)).toList
+    let some cart := Cartridge.ofINes file {}
+      | IO.eprintln "not an iNES image of mapper 0"; return 1
+    watchFrom cart inputs skip.toNat! start.toNat! count.toNat! (watch.map fun w => w.toNat!.toUInt16)
   | ["--partial", rom, movie, skip, start, count, mask, forkPc, joinPc] =>
     let file ← IO.FS.readBinFile rom
     let inputs := (parseFm2 (← IO.FS.readFile movie)).toList
