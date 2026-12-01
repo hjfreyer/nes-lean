@@ -102,6 +102,10 @@ def exploreFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat
     states := next
     let lv := states.map fun s => (s.mem.internalRam[0x75F]!, s.mem.ramUnk[0x75F]!, s.mem.internalRam[0x75C]!, s.mem.ramUnk[0x75C]!)
     let unk := states.map fun s => (s.mem.ramUnk.data.filter (· != 0)).size
+    if (← IO.getEnv "DIFF").isSome then
+      for t in states do
+        let d := (List.range 0x800).filter fun i => t.mem.internalRam[i]! != states.head!.mem.internalRam[i]! || t.mem.ramUnk[i]! != states.head!.mem.ramUnk[i]!
+        IO.println s!"  pc={t.cpu.pc} cyc={t.cpu.cycleCount} mc={t.cpu.masterClock} ppu={t.ppu.scanline}/{t.ppu.cycle} cpuEq={t.cpu == states.head!.cpu} ppuEq={t.ppu == states.head!.ppu} apuEq={t.apu == states.head!.apu} ctlEq={t.ctl == states.head!.ctl} ramdiff={d}"
     IO.println s!"frame +{f}: {states.length} states, {runs} runs, level {lv}, unknown bytes {unk}, {(← IO.monoMsNow) - t0} ms"
     (← IO.getStdout).flush
   return 0
