@@ -647,17 +647,18 @@ def getStatus : M UInt8 := do
     (b2u8 frameIrq <<< 6) |||
     (b2u8 dmcIrq <<< 7)
 
-/-- `NesApu::ReadRam`: a CPU read of $4015 or $4018-$401A. -/
-def readRam (addr : UInt16) : M UInt8 := do
+/-- `NesApu::ReadRam`: a CPU read of $4015 or $4018-$401A. `openBus` is what is on the
+data bus; bit 5 of $4015 is not driven. -/
+def readRam (addr : UInt16) (openBus : UInt8) : M UInt8 := do
   run
   if addr == 0x4015 then
-    let status := (← getStatus) ||| ((← getOpenBus) &&& 0x20)
+    let status := (← getStatus) ||| (openBus &&& 0x20)
     -- reading $4015 acknowledges the frame counter interrupt
     Cpu.clearIrqSource IRQSource.frameCounter
     return status
   else
     -- $4018-$401A only exist in the CPU's test mode
-    getOpenBus
+    return openBus
 
 /-- All CPU writes to $4000-$4013, $4015 and $4017. -/
 def writeRam (addr : UInt16) (value : UInt8) : M Unit := do

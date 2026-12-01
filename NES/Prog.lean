@@ -11,16 +11,6 @@ agree whenever nothing can interrupt the code. -/
 
 namespace NES
 
-/-- The registers a program can see. -/
-structure Regs where
-  a : UInt8 := 0
-  x : UInt8 := 0
-  y : UInt8 := 0
-  sp : UInt8 := 0
-  pc : UInt16 := 0
-  ps : UInt8 := 0
-  deriving Inhabited, DecidableEq, Repr
-
 /-- The places where an instruction touches CPU state that is not a register. -/
 inductive Quirk where
   /-- a taken branch drops an IRQ that arrived on its last cycle -/

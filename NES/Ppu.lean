@@ -620,12 +620,12 @@ def processTmpAddrScrollGlitch (cfg : Config) (normalAddr value mask : UInt16) (
     { p with videoRamAddr := (p.videoRamAddr &&& ~~~mask) ||| (value &&& mask) }
   else p
 
-/-- `SetControlRegister`: a write to $2000. -/
-def setControlRegister (value : UInt8) : M Unit := do
+/-- `SetControlRegister`: a write to $2000. `openBus` is what was on the data bus before
+the write. -/
+def setControlRegister (value openBus : UInt8) : M Unit := do
   let cfg ← getCfg
   if !(← getPpu).allowFullPpuAccess && cfg.restrictPpuAccessOnFirstFrame then
     return
-  let openBus ← getOpenBus
   modPpu fun p =>
     let normalAddr := (p.tmpVideoRamAddr &&& 0xF3FF) ||| ((value &&& 0x03).toUInt16 <<< 10)
     let p := processTmpAddrScrollGlitch cfg normalAddr (openBus.toUInt16 <<< 10) 0x0400 p
@@ -661,15 +661,16 @@ def setMaskRegister (value : UInt8) : M Unit := do
       mask := mask
       needStateUpdate := p.needStateUpdate || p.renderingEnabled != (mask.backgroundEnabled || mask.spritesEnabled) }
 
-/-- `NesPpu::WriteRam`: a CPU write to $2000-$3FFF or $4014. -/
-def writeRam (addr : UInt16) (value : UInt8) : M Unit := do
+/-- `NesPpu::WriteRam`: a CPU write to $2000-$3FFF or $4014. `openBus` is what was on the
+data bus before the write; the scroll registers show it for a moment. -/
+def writeRam (addr : UInt16) (value openBus : UInt8) : M Unit := do
   if addr == 0x4014 then
     Cpu.runDMATransfer value
     return
   let cfg ← getCfg
   modPpu (setOpenBus 0xFF value)
   let reg := addr &&& 0x07
-  if reg == 0 then setControlRegister value
+  if reg == 0 then setControlRegister value openBus
   else if reg == 1 then setMaskRegister value
   else if reg == 3 then modPpu fun p => { p with spriteRamAddr := value }
   else if reg == 4 then
@@ -686,7 +687,6 @@ def writeRam (addr : UInt16) (value : UInt8) : M Unit := do
   else if reg == 5 then
     if !(← getPpu).allowFullPpuAccess && cfg.restrictPpuAccessOnFirstFrame then
       return
-    let openBus ← getOpenBus
     modPpu fun p =>
       let p :=
         if p.writeToggle then
@@ -700,7 +700,6 @@ def writeRam (addr : UInt16) (value : UInt8) : M Unit := do
   else if reg == 6 then
     if !(← getPpu).allowFullPpuAccess && cfg.restrictPpuAccessOnFirstFrame then
       return
-    let openBus ← getOpenBus
     modPpu fun p =>
       let p :=
         if p.writeToggle then

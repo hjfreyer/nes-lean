@@ -50,9 +50,9 @@ def readPort (addr : UInt16) (bus held1 held2 : UInt8) (c : ControlManager) : UI
 /-- `NesControlManager::ReadRam`: a CPU read of $4016 or $4017. -/
 def readRam (addr : UInt16) : CM UInt8 :=
   modifyGet fun s => match s with
-    | ⟨hw, ram, held⟩ =>
-      let (v, ctl) := readPort addr hw.mem.openBus held.pad1 held.pad2 hw.ctl
-      (v, ⟨{ hw with ctl := ctl }, ram, held⟩)
+    | ⟨hw, regs, bus, ram, held⟩ =>
+      let (v, ctl) := readPort addr bus held.pad1 held.pad2 hw.ctl
+      (v, ⟨{ hw with ctl := ctl }, regs, bus, ram, held⟩)
 
 /-- `NesControlManager::WriteRam`: a CPU write to $4016. The OUT pins only change at the
 start of a "put" cycle, one or two CPU cycles later. -/
@@ -73,56 +73,55 @@ def stepWrites (held1 held2 : UInt8) (c : ControlManager) : ControlManager :=
 /-- `NesControlManager::ProcessWrites`. -/
 def processWrites : CM Unit :=
   modify fun s => match s with
-    | ⟨hw, ram, held⟩ => ⟨{ hw with ctl := stepWrites held.pad1 held.pad2 hw.ctl }, ram, held⟩
+    | ⟨hw, regs, bus, ram, held⟩ =>
+      ⟨{ hw with ctl := stepWrites held.pad1 held.pad2 hw.ctl }, regs, bus, ram, held⟩
 
 end ControlManager
 
 /-! ## The CPU bus -/
 
-/-- Latch a value on the open bus. -/
-def latchBus (value : UInt8) : M Unit := modMem fun m => { m with openBus := value }
-
-/-- `NesMemoryManager::Read` for everything but RAM and the controller ports: dispatch a
-read to whatever answers at `addr`, and latch the value on the open bus. A read of $4015
-does not reach the external bus. -/
-def memReadHw (addr : UInt16) : M UInt8 := do
-  let value ←
-    if addr < 0x4000 then Ppu.readRam addr
-    else if addr == 0x4015 || (addr >= 0x4018 && addr <= 0x401A) then Apu.readRam addr
-    else if addr >= 0x4020 then pure ((fun (s : Hw) => s.cart.readRam addr s.mem.openBus) (← get))
-    else getOpenBus
-  if addr != 0x4015 then
-    latchBus value
-  return value
+/-- `NesMemoryManager::Read` for the devices: whatever answers at `addr` outside RAM and
+the controller ports. `openBus` is the value on the data bus, which shows through where
+nothing drives a bit. -/
+def memReadHw (addr : UInt16) (openBus : UInt8) : M UInt8 := do
+  if addr < 0x4000 then Ppu.readRam addr
+  else if addr == 0x4015 || (addr >= 0x4018 && addr <= 0x401A) then Apu.readRam addr openBus
+  else if addr >= 0x4020 then pure ((fun (s : Hw) => s.cart.readRam addr openBus) (← get))
+  else pure openBus
 
 /-- `NesMemoryManager::Read`: RAM and the controller ports are answered here, the rest by
-the hardware. -/
+the devices. The value is latched on the open bus, except for $4015, which does not reach
+the external bus. -/
 def memRead (addr : UInt16) : CM UInt8 := do
   if addr < 0x2000 then
     let value := (← get).ram[(addr &&& 0x07FF).toNat]!
-    liftHw (latchBus value)
+    latchBus value
     return value
   else if addr == 0x4016 || addr == 0x4017 then
     let value ← ControlManager.readRam addr
-    liftHw (latchBus value)
+    latchBus value
     return value
-  else liftHw (memReadHw addr)
+  else
+    let value ← liftHw (memReadHw addr (← getOpenBus))
+    if addr != 0x4015 then
+      latchBus value
+    return value
 
-/-- `NesMemoryManager::Write` for everything but RAM. -/
-def memWriteHw (addr : UInt16) (value : UInt8) : M Unit := do
-  if addr < 0x4000 || addr == 0x4014 then Ppu.writeRam addr value
+/-- `NesMemoryManager::Write` for the devices. `openBus` is the value on the data bus
+before the write. -/
+def memWriteHw (addr : UInt16) (value openBus : UInt8) : M Unit := do
+  if addr < 0x4000 || addr == 0x4014 then Ppu.writeRam addr value openBus
   else if addr < 0x4014 || addr == 0x4015 || addr == 0x4017 then Apu.writeRam addr value
   else if addr == 0x4016 then ControlManager.writeRam addr value
   else if addr >= 0x4020 then modCart fun c => c.writeRam addr value
-  latchBus value
 
 /-- `NesMemoryManager::Write`. -/
 def memWrite (addr : UInt16) (value : UInt8) : CM Unit := do
   if addr < 0x2000 then
     modify fun s => match s with
-      | ⟨hw, ram, held⟩ => ⟨hw, ram.set! (addr &&& 0x07FF).toNat value, held⟩
-    liftHw (latchBus value)
-  else liftHw (memWriteHw addr value)
+      | ⟨hw, regs, bus, ram, held⟩ => ⟨hw, regs, bus, ram.set! (addr &&& 0x07FF).toNat value, held⟩
+  else liftHw (memWriteHw addr value (← getOpenBus))
+  latchBus value
 
 namespace Cpu
 
@@ -138,8 +137,8 @@ what the person is holding. -/
   modify fun s =>
     if s.hw.ctl.pollCounter != s.held.polls then
       match s with
-      | ⟨hw, ram, held⟩ =>
-        ⟨hw, ram, { held with
+      | ⟨hw, regs, bus, ram, held⟩ =>
+        ⟨hw, regs, bus, ram, { held with
           pad1 := held.next.pad1, pad2 := held.next.pad2
           resetPressed := held.next.reset, powerPressed := held.next.power
           polls := hw.ctl.pollCounter }⟩
@@ -162,8 +161,9 @@ def startCpuCycle (forRead : Bool) : CM Unit := do
   if (← get).ctl.writePending > 0 then
     ControlManager.processWrites
 
-/-- The hardware's part of `EndCpuCycle`. -/
-def endCpuCycleHw (forRead : Bool) : M Unit := do
+/-- The hardware's part of `EndCpuCycle`. `irqDisabled` is the CPU's I flag: the one bit
+of the registers the interrupt logic looks at. -/
+def endCpuCycleHw (forRead irqDisabled : Bool) : M Unit := do
   modCpu fun c => { c with masterClock := c.masterClock + (if forRead then 7 else 5) }
   Ppu.run ((fun (c : Cpu) => c.masterClock - c.ppuOffset.toUInt64) (← getCpu))
   modCpu fun c =>
@@ -174,11 +174,11 @@ def endCpuCycleHw (forRead : Bool) : M Unit := do
       prevNmiFlag := c.nmiFlag
       -- the IRQ line as it was at the end of the second-to-last cycle is what counts
       prevRunIrq := c.runIrq
-      runIrq := (c.irqFlag &&& c.irqMask) > 0 && c.ps &&& PSFlags.interrupt == 0 }
+      runIrq := (c.irqFlag &&& c.irqMask) > 0 && !irqDisabled }
 
 /-- `EndCpuCycle`: the second half of a CPU cycle, where the interrupt lines are sampled. -/
 def endCpuCycle (forRead : Bool) : CM Unit := do
-  liftHw (endCpuCycleHw forRead)
+  liftHw (endCpuCycleHw forRead ((← get).regs.ps &&& PSFlags.interrupt != 0))
   sampleHeld
 
 /-- `ProcessDmaRead`: one DMA read. If the CPU was halted while reading $4000-$401F, the
@@ -749,11 +749,10 @@ def pollNmi : M Bool := do
 /-- Run a program on the whole console: every bus access is a full CPU cycle. -/
 def _root_.NES.Prog.run {α} : Prog α → CM α
   | .done a => pure a
-  | .getRegs k => do
-    let c ← liftHw getCpu
-    (k { a := c.a, x := c.x, y := c.y, sp := c.sp, pc := c.pc, ps := c.ps }).run
+  | .getRegs k => do (k (← get).regs).run
   | .setRegs r k => do
-    liftHw (modCpu fun c => { c with a := r.a, x := r.x, y := r.y, sp := r.sp, pc := r.pc, ps := r.ps })
+    modify fun s => match s with
+      | ⟨hw, _, bus, ram, held⟩ => ⟨hw, r, bus, ram, held⟩
     (k ()).run
   | .read addr k => do (k (← memoryRead addr)).run
   | .write addr v k => do memoryWrite addr v; (k ()).run
@@ -802,11 +801,15 @@ def reset (softReset : Bool) (ppuOffset cpuOffset : UInt8) : CM Unit := do
     abortDmcDma := false }
   let lo ← memRead resetVector
   let hi ← memRead (resetVector + 1)
+  modify fun s => match s with
+    | ⟨hw, r, bus, ram, held⟩ =>
+      let r := { r with pc := lo.toUInt16 ||| (hi.toUInt16 <<< 8) }
+      let r : Regs :=
+        if softReset then { r with ps := r.ps ||| PSFlags.interrupt, sp := r.sp - 0x03 }
+        else { r with a := 0, sp := 0xFD, x := 0, y := 0, ps := PSFlags.interrupt }
+      ⟨hw, r, bus, ram, held⟩
   modCpu fun c =>
-    let c := { c with pc := lo.toUInt16 ||| (hi.toUInt16 <<< 8) }
-    let c :=
-      if softReset then { c with ps := c.ps ||| PSFlags.interrupt, sp := c.sp - 0x03 }
-      else { c with irqMask := 0xFF, a := 0, sp := 0xFD, x := 0, y := 0, ps := PSFlags.interrupt, runIrq := false }
+    let c := if softReset then c else { c with irqMask := 0xFF, runIrq := false }
     { c with
       cycleCount := 0xFFFFFFFFFFFFFFFF
       masterClock := 12 + cpuOffset.toUInt64

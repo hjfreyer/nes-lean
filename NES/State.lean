@@ -66,15 +66,20 @@ def frameCounter : UInt8 := 2
 def dmc : UInt8 := 4
 end IRQSource
 
-/-- `NesCpu`: `NesCpuState` plus the private members that survive between instructions. -/
-structure Cpu where
-  cycleCount : UInt64 := 0
-  pc : UInt16 := 0
-  sp : UInt8 := 0
+/-- The registers: what a program computes with. They are kept in `Console.regs`, apart
+from the hardware, so that hardware code cannot look at them. -/
+structure Regs where
   a : UInt8 := 0
   x : UInt8 := 0
   y : UInt8 := 0
+  sp : UInt8 := 0
+  pc : UInt16 := 0
   ps : UInt8 := 0
+  deriving Inhabited, DecidableEq, Repr
+
+/-- `NesCpu` without the registers: the clock, the interrupt lines and the DMA state. -/
+structure Cpu where
+  cycleCount : UInt64 := 0
   irqFlag : UInt8 := 0
   nmiFlag : Bool := false
   masterClock : UInt64 := 0
@@ -91,13 +96,6 @@ structure Cpu where
   prevNmiFlag : Bool := false
   prevNeedNmi : Bool := false
   needNmi : Bool := false
-  deriving Inhabited, DecidableEq
-
-/-- `NesMemoryManager`: the open bus latch. The 2 KB of console RAM is kept apart, in
-`Console.ram`. Mesen also stores an "internal" open bus value but never reads it back
-(`GetInternalOpenBus` returns the external one), so it is not kept. -/
-structure MemoryManager where
-  openBus : UInt8 := 0
   deriving Inhabited, DecidableEq
 
 inductive Mirroring where
@@ -387,7 +385,6 @@ structure Hw where
   cfg : Config := {}
   cpu : Cpu := {}
   ppu : Ppu := {}
-  mem : MemoryManager := {}
   apu : Apu := {}
   cart : Cartridge
   ctl : ControlManager := {}
@@ -405,9 +402,20 @@ structure Held where
   polls : UInt32 := 0
   deriving Inhabited, DecidableEq
 
-/-- The whole console (`NesConsole`). -/
+/-- The whole console (`NesConsole`), in three parts.
+
+* `hw`: the devices, everything with behaviour of its own.
+* `regs` and `bus`: the CPU's registers and the value last driven on the data bus
+  (Mesen's open bus).
+* `ram` and `held`: the 2 KB of console RAM, and the buttons.
+
+Hardware code runs in `M` and sees only `hw`. Whatever it needs from the other parts it
+is handed as an argument, so every dependence of the devices on the program's data is
+visible at a call site. -/
 structure Console where
   hw : Hw
+  regs : Regs := {}
+  bus : UInt8 := 0
   ram : ByteArray := zeroBytes 0x800
   held : Held := {}
   deriving Inhabited, DecidableEq
@@ -416,7 +424,6 @@ namespace Console
 @[inline] abbrev cfg (s : Console) : Config := s.hw.cfg
 @[inline] abbrev cpu (s : Console) : Cpu := s.hw.cpu
 @[inline] abbrev ppu (s : Console) : Ppu := s.hw.ppu
-@[inline] abbrev mem (s : Console) : MemoryManager := s.hw.mem
 @[inline] abbrev apu (s : Console) : Apu := s.hw.apu
 @[inline] abbrev cart (s : Console) : Cartridge := s.hw.cart
 @[inline] abbrev ctl (s : Console) : ControlManager := s.hw.ctl
@@ -427,10 +434,11 @@ code that only needs the hardware, `CM` for code that also touches RAM or the bu
 abbrev M := StateM Hw
 abbrev CM := StateM Console
 
-/-- Run hardware code on the console. RAM and the buttons are neither read nor changed. -/
+/-- Run hardware code on the console. The registers, the bus, RAM and the buttons are
+neither read nor changed. -/
 @[inline] def liftHw {α} (f : M α) : CM α := fun s =>
   match s with
-  | ⟨hw, ram, held⟩ => let (a, hw) := f hw; (a, ⟨hw, ram, held⟩)
+  | ⟨hw, regs, bus, ram, held⟩ => let (a, hw) := f hw; (a, ⟨hw, regs, bus, ram, held⟩)
 
 instance : MonadLift M CM := ⟨liftHw⟩
 
@@ -449,8 +457,6 @@ def repeatM (n : Nat) (f : M Unit) : M Unit :=
 @[inline] def modCpu (f : Cpu → Cpu) : M Unit := modify fun s => { s with cpu := f s.cpu }
 @[inline] def modPpu (f : Ppu → Ppu) : M Unit := modify fun s => { s with ppu := f s.ppu }
 @[inline] def modApu (f : Apu → Apu) : M Unit := modify fun s => { s with apu := f s.apu }
-@[inline] def modMem (f : MemoryManager → MemoryManager) : M Unit :=
-  modify fun s => { s with mem := f s.mem }
 @[inline] def modCtl (f : ControlManager → ControlManager) : M Unit :=
   modify fun s => { s with ctl := f s.ctl }
 @[inline] def modCart (f : Cartridge → Cartridge) : M Unit :=
@@ -463,7 +469,12 @@ def repeatM (n : Nat) (f : M Unit) : M Unit :=
 @[inline] def getCtl : M ControlManager := return (← get).ctl
 
 /-- `NesMemoryManager::GetOpenBus`. -/
-@[inline] def getOpenBus : M UInt8 := return (← get).mem.openBus
+@[inline] def getOpenBus : CM UInt8 := return (← get).bus
+
+/-- Latch a value on the open bus. -/
+@[inline] def latchBus (value : UInt8) : CM Unit :=
+  modify fun s => match s with
+    | ⟨hw, regs, _, ram, held⟩ => ⟨hw, regs, value, ram, held⟩
 
 namespace Cpu
 @[inline] def setNmiFlag : M Unit := modCpu fun c => { c with nmiFlag := true }

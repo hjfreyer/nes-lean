@@ -47,7 +47,7 @@ def hex2 (b : UInt8) : String :=
 
 /-- One line per instruction, in the format of `scripts/mesen_trace.lua`. -/
 def traceLine (s : Console) : String :=
-  s!"{s.cpu.cycleCount} {s.cpu.pc} {s.cpu.a} {s.cpu.x} {s.cpu.y} {s.cpu.sp} {s.cpu.ps} {s.ppu.scanline} {s.ppu.cycle} {s.ppu.frameCount}"
+  s!"{s.cpu.cycleCount} {s.regs.pc} {s.regs.a} {s.regs.x} {s.regs.y} {s.regs.sp} {s.regs.ps} {s.ppu.scanline} {s.ppu.cycle} {s.ppu.frameCount}"
 
 /-- Print the CPU and PPU position before each of the first `count` instructions. -/
 def trace (cart : Cartridge) (inputs : List Input) (skip count : Nat) : IO Unit := do
@@ -95,7 +95,7 @@ def partialFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat
 def runLog {α} : Prog α → Console → List UInt16 → List UInt16 → α × Console × List UInt16 × List UInt16
   | .done a, c, rs, ws => (a, c, rs, ws)
   | .getRegs k, c, rs, ws =>
-    runLog (k { a := c.cpu.a, x := c.cpu.x, y := c.cpu.y, sp := c.cpu.sp, pc := c.cpu.pc, ps := c.cpu.ps }) c rs ws
+    runLog (k { a := c.regs.a, x := c.regs.x, y := c.regs.y, sp := c.regs.sp, pc := c.regs.pc, ps := c.regs.ps }) c rs ws
   | .setRegs r k, c, rs, ws =>
     let (_, c) := (Prog.setRegs r Prog.done).run c
     runLog (k ()) c rs ws
@@ -121,7 +121,7 @@ def watchFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) 
     s := { s with held := { s.held with next := rest.headD {} } }
     for _ in [0:40000] do
       if s.ppu.frameCount != frame then break
-      let pc := s.cpu.pc
+      let pc := s.regs.pc
       let (_, c, rs, ws) := runLog Cpu.instr s [] []
       s := c
       for a in rs do

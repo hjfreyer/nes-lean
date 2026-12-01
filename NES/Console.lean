@@ -19,7 +19,7 @@ namespace Console
 /-- The person now holds `inp`. -/
 def setNext (inp : Input) : CM Unit :=
   modify fun s => match s with
-    | ⟨hw, ram, held⟩ => ⟨hw, ram, { held with next := inp }⟩
+    | ⟨hw, regs, bus, ram, held⟩ => ⟨hw, regs, bus, ram, { held with next := inp }⟩
 
 /-- Sample `inp` now (`BaseControlManager::UpdateInputState`). -/
 def pollInput (inp : Input) : CM Unit := do
