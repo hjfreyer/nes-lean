@@ -23,9 +23,12 @@ def subsets (mask : UInt8) : List UInt8 :=
     let bit : UInt8 := 1 <<< i.toUInt8
     if mask &&& bit != 0 then acc ++ acc.map (· ||| bit) else acc) [0]
 
+/-- A RAM-sized array of zeros. -/
+def zeroRam : ByteArray := ByteArray.mk (Array.replicate 0x800 0)
+
 /-- Which bits are unknown. -/
 structure Masks where
-  ram : ByteArray := ByteArray.mk (Array.replicate 0x800 0)
+  ram : ByteArray := zeroRam
   a : UInt8 := 0
   x : UInt8 := 0
   y : UInt8 := 0
@@ -191,12 +194,12 @@ def frameAny (buttons : List UInt8) (forkPc joinPc : UInt16) (p : Partial) : Opt
   return { e with c := (Apu.endFrame e.c).2 }
 
 /-- `n` frames in a row, each with any choice of buttons, checking `ok` after each. -/
-def framesAny (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Console → Bool) : Nat → Partial → Option Partial
+def framesAny (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Partial → Bool) : Nat → Partial → Option Partial
   | 0, p => some p
   | n + 1, p =>
     match frameAny buttons forkPc joinPc p with
     | none => none
-    | some q => if ok q.c then framesAny buttons forkPc joinPc ok n q else none
+    | some q => if ok q then framesAny buttons forkPc joinPc ok n q else none
 
 /-! ## What a partial console stands for -/
 
@@ -227,6 +230,19 @@ theorem frameAny_sound (buttons : List UInt8) (forkPc joinPc : UInt16) (p p' : P
     Has buttons p' (Console.runFrame { pad1 := b } s) ∧ p'.c.ctl.pad2.pressed = 0 := by
   sorry
 
+theorem zeros_get (n i : Nat) (hi : i < n) : (ByteArray.mk (Array.replicate n (0 : UInt8)))[i]! = 0 := by
+  have hs : i < (ByteArray.mk (Array.replicate n (0 : UInt8))).size := by simp [ByteArray.size, hi]
+  rw [getElem!_pos _ i hs]
+  simp [ByteArray.getElem_eq_getElem_data]
+
+/-- A console is one of the consoles its own exact description stands for. -/
+theorem Has.self (buttons : List UInt8) (c : Console) (h : c.mem.internalRam.size = 0x800) :
+    Has buttons { c := c } c := by
+  refine ⟨rfl, h, ?_, by simp, by simp, by simp, by simp, by simp, rfl, by simp⟩
+  intro i hi
+  have : zeroRam[i]! = 0 := by unfold zeroRam; exact zeros_get _ i hi
+  simp [this]
+
 /-- Play frames with the given buttons on pad 1. -/
 def _root_.NES.Console.play (s : Console) (pads : List UInt8) : Console :=
   pads.foldl (fun s b => Console.runFrame { pad1 := b } s) s
@@ -236,13 +252,13 @@ theorem _root_.NES.Console.play_cons (s : Console) (b : UInt8) (r : List UInt8) 
     s.play (b :: r) = (Console.runFrame { pad1 := b } s).play r := rfl
 
 /-- Soundness of `framesAny`: every real play of at most `n` frames with allowed buttons
-passes `ok` after each frame. -/
-theorem framesAny_sound (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Console → Bool)
-    (hok : ∀ p s, Has buttons p s → ok p.c = true → ok s = true) :
+is `good` after each frame, if `ok` on a partial console makes all its consoles `good`. -/
+theorem framesAny_sound (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Partial → Bool)
+    (good : Console → Prop) (hok : ∀ p s, Has buttons p s → ok p = true → good s) :
     ∀ (n : Nat) (p p' : Partial), framesAny buttons forkPc joinPc ok n p = some p' →
     p.c.ctl.pad2.pressed = 0 →
     ∀ (s : Console), Has buttons p s → ∀ (pads : List UInt8), (∀ b ∈ pads, b ∈ buttons) →
-    0 < pads.length → pads.length ≤ n → ok (s.play pads) = true := by
+    0 < pads.length → pads.length ≤ n → good (s.play pads) := by
   intro n
   induction n with
   | zero => intro p p' _ _ s _ pads _ h0 hn; omega
@@ -257,8 +273,8 @@ theorem framesAny_sound (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Co
       cases o with
       | none => cases h
       | some q =>
-        have h : (if ok q.c = true then framesAny buttons forkPc joinPc ok n q else none) = some p' := h
-        by_cases hokq : ok q.c = true
+        have h : (if ok q = true then framesAny buttons forkPc joinPc ok n q else none) = some p' := h
+        by_cases hokq : ok q = true
         · rw [if_pos hokq] at h
           have hb : b ∈ buttons := hpads b List.mem_cons_self
           obtain ⟨hq1, hq2⟩ := frameAny_sound buttons forkPc joinPc p q hq s hs b hb h2
