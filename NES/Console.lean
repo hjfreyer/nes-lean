@@ -47,12 +47,12 @@ def softReset (inp : Input := {}) (ppuOffset : UInt8 := 1) (cpuOffset : UInt8 :=
     modCtl fun c => { c with lagCounter := 0 }
   (run s).2
 
-/-- Run instructions until the PPU's frame counter moves. No frame is longer than 29,781
+/-- Run instructions until the PPU's frame counter moves, or the run is stuck. No frame is longer than 29,781
 CPU cycles and no instruction is shorter than one cycle, so the fuel never runs out. -/
 def frameLoop (frame : UInt32) : Nat → M Unit
   | 0 => pure ()
   | fuel + 1 => do
-    if (← getPpu).frameCount == frame then
+    if (← getPpu).frameCount == frame && (← get).stuck.isNone then
       Cpu.exec
       frameLoop frame fuel
 

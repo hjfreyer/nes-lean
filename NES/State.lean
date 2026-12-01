@@ -35,7 +35,7 @@ structure Config where
   restrictPpuAccessOnFirstFrame : Bool := false
   enableDmcSampleDuplicationGlitch : Bool := false
   disablePpuReset : Bool := false
-  deriving Repr, Inhabited
+  deriving Repr, Inhabited, DecidableEq
 
 /-- Addressing modes, in the order of Mesen's `NesAddrMode`. -/
 inductive AddrMode where
@@ -93,7 +93,7 @@ structure Cpu where
   prevNmiFlag : Bool := false
   prevNeedNmi : Bool := false
   needNmi : Bool := false
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 /-- `NesMemoryManager`: the 2 KB of console RAM and the open bus latch.
 Mesen also stores an "internal" open bus value but never reads it back
@@ -103,7 +103,7 @@ structure MemoryManager where
   /-- which bits of each RAM byte are unknown -/
   ramUnk : ByteArray := ByteArray.mk (Array.replicate 0x800 0)
   openBus : MByte := {}
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 inductive Mirroring where
   | horizontal | vertical | screenAOnly | screenBOnly | fourScreens
@@ -119,7 +119,7 @@ structure Cartridge where
   workRam : ByteArray
   nametableRam : ByteArray
   mirroring : Mirroring
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure PpuControlFlags where
   backgroundPatternAddr : UInt16 := 0
@@ -128,7 +128,7 @@ structure PpuControlFlags where
   largeSprites : Bool := false
   secondaryPpu : Bool := false
   nmiOnVerticalBlank : Bool := false
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure PpuMaskFlags where
   grayscale : Bool := false
@@ -139,20 +139,20 @@ structure PpuMaskFlags where
   intensifyRed : Bool := false
   intensifyGreen : Bool := false
   intensifyBlue : Bool := false
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure PpuStatusFlags where
   spriteOverflow : Bool := false
   sprite0Hit : Bool := false
   verticalBlank : Bool := false
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure TileInfo where
   tileAddr : UInt16 := 0
   lowByte : UInt8 := 0
   highByte : UInt8 := 0
   paletteOffset : UInt8 := 0
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure SpriteInfo where
   horizontalMirror : Bool := false
@@ -161,7 +161,7 @@ structure SpriteInfo where
   lowByte : UInt8 := 0
   highByte : UInt8 := 0
   paletteOffset : UInt8 := 0
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 def zeroBytes (n : Nat) : ByteArray := ByteArray.mk (Array.replicate n 0)
 
@@ -223,7 +223,7 @@ structure Ppu where
   /-- The picture: 256 x 240 colour indexes (the value read from palette RAM, before the
   greyscale and emphasis bits of the mask register are applied). -/
   outputBuffer : ByteArray := zeroBytes (256 * 240)
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure ApuLengthCounter where
   /-- The triangle's counter survives a reset (Mesen's `_channel == Triangle`). -/
@@ -234,7 +234,7 @@ structure ApuLengthCounter where
   counter : UInt8 := 0
   reloadValue : UInt8 := 0
   previousValue : UInt8 := 0
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure ApuEnvelope where
   constantVolume : Bool := false
@@ -243,7 +243,7 @@ structure ApuEnvelope where
   divider : Int8 := 0
   counter : UInt8 := 0
   lengthCounter : ApuLengthCounter := {}
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 /-- `ApuTimer`. `lastOutput` is the level the channel last sent to the mixer. -/
 structure ApuTimer where
@@ -251,7 +251,7 @@ structure ApuTimer where
   timer : UInt16 := 0
   period : UInt16 := 0
   lastOutput : UInt8 := 0
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure SquareChannel where
   isChannel1 : Bool := false
@@ -267,7 +267,7 @@ structure SquareChannel where
   sweepDivider : UInt8 := 0
   sweepTargetPeriod : UInt32 := 0
   realPeriod : UInt16 := 0
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure TriangleChannel where
   lengthCounter : ApuLengthCounter := { isTriangle := true }
@@ -277,14 +277,14 @@ structure TriangleChannel where
   linearReloadFlag : Bool := false
   linearControlFlag : Bool := false
   sequencePosition : UInt8 := 0
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure NoiseChannel where
   envelope : ApuEnvelope := {}
   timer : ApuTimer := {}
   shiftRegister : UInt16 := 1
   modeFlag : Bool := false
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure DeltaModulationChannel where
   timer : ApuTimer := {}
@@ -303,7 +303,7 @@ structure DeltaModulationChannel where
   needToRun : Bool := false
   disableDelay : UInt8 := 0
   transferStartDelay : UInt8 := 0
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 structure ApuFrameCounter where
   previousCycle : Int32 := 0
@@ -316,7 +316,7 @@ structure ApuFrameCounter where
   writeDelayCounter : Int8 := 0
   irqFlag : Bool := false
   irqFlagClearClock : UInt64 := 0
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 /-- `NesApu`. Mesen runs the APU lazily: `currentCycle` counts CPU cycles and the channels
 catch up to it (`previousCycle`) only when something could observe the difference. The
@@ -332,7 +332,7 @@ structure Apu where
   noise : NoiseChannel := {}
   dmc : DeltaModulationChannel := {}
   frameCounter : ApuFrameCounter := {}
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 /-- A standard controller (`NesController`). `pressed` and `stateBuffer` hold the buttons
 in the order the pad shifts them out: A, B, Select, Start, Up, Down, Left, Right from
@@ -341,7 +341,7 @@ structure Controller where
   strobe : Bool := false
   stateBuffer : MByte := {}
   pressed : MByte := {}
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 /-- Everything a person can do to the console during one frame. -/
 structure Input where
@@ -369,7 +369,7 @@ structure ControlManager where
   pollCounter : UInt32 := 0
   lagCounter : UInt32 := 0
   wasInputRead : Bool := false
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 /-- The parts of the power-on state that real hardware leaves to chance. The defaults are
 what Mesen uses with its default settings: RAM cleared, a fixed palette, a fixed
@@ -390,7 +390,7 @@ structure PowerOn where
   ppuOffset : UInt8 := 1
   /-- Master clock offset of the CPU, 0-11. -/
   cpuOffset : UInt8 := 0
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 /-- The whole console (`NesConsole`). -/
 structure Console where
@@ -406,7 +406,10 @@ structure Console where
   stuck : Option String := none
   /-- Answers to use, in order, when a decision rests on an unknown bit. -/
   script : List Bool := []
-  deriving Inhabited
+  /-- Set when a decision on an unknown bit found the script empty: the run stopped and
+  can be tried again with a longer script. -/
+  wantsAnswer : Bool := false
+  deriving Inhabited, DecidableEq
 
 /-- The port is written as state-passing code so that it reads like the C++. -/
 abbrev M := StateM Console
@@ -448,7 +451,10 @@ used, and the run is stuck when the script is empty. -/
 @[inline] def decideBit (b : MBit) (what : String) : M Bool := do
   if !b.unk then return b.val
   match (← get).script with
-  | [] => stick what; return false
+  | [] =>
+    modify fun s => if s.stuck.isSome then s else { s with wantsAnswer := true }
+    stick what
+    return false
   | d :: rest => modify fun s => { s with script := rest }; return d
 
 /-- `NesMemoryManager::GetOpenBus`, as a possibly unknown byte. -/
