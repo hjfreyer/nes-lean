@@ -37,14 +37,8 @@ theorem false_pre {α} (m : CM α) (Q : PostCond α (.arg Console .pure)) : ⦃�
   intro s h
   exact absurd h (by simp)
 
-theorem modCpu_regs (k) (g g' : Regs) (o v) (f : Cpu → Cpu)
-    (h : ∀ c, c.noDma → c.core = g → (f c).core = g' ∧ (f c).noDma) :
-    ⦃HwSees k g o v⦄ modCpu f ⦃⇓ _ => HwSees k g' o v⦄ := by
-  mvcgen [modCpu]
-  all_goals (simp_all +zetaDelta)
-
-theorem pollNmi_sees (k g o v) : ⦃HwSees k g o v⦄ Cpu.pollNmi ⦃⇓ x => ⌜x = false⌝ ∧ HwSees k g o v⦄ := by
-  have hm : ⦃⌜False⌝⦄ (modCpu fun c => { c with needNmi := false }) ⦃⇓ _ => HwSees k g o v⦄ := by
+theorem pollNmi_sees (k v) : ⦃HwSees k v⦄ Cpu.pollNmi ⦃⇓ x => ⌜x = false⌝ ∧ HwSees k v⦄ := by
+  have hm : ⦃⌜False⌝⦄ (modCpu fun c => { c with needNmi := false }) ⦃⇓ _ => HwSees k v⦄ := by
     intro s h; exact absurd h (by simp)
   mvcgen [Cpu.pollNmi, getCpu, hm]
   all_goals simp_all +zetaDelta [Cpu.noDma]
@@ -64,29 +58,19 @@ theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b
     intro b a b' h
     simp only [bare] at h
     have hf := ih b.regs b a b' h
-    have hg : ⦃Sees k b⦄ liftHw getCpu ⦃⇓ c => ⌜c.core = b.regs ∧ c.noDma⌝ ∧ Sees k b⦄ :=
-      liftHw_sees_val k b b.regs b.bus _ _ (fun v => getCpu_sees k b.regs b.bus v)
-    have hf' : ∀ c : Cpu, ⦃fun s => ⌜(c.core = b.regs ∧ c.noDma) ∧ (Sees k b s).down⌝⦄
-        (f { a := c.a, x := c.x, y := c.y, sp := c.sp, pc := c.pc, ps := c.ps }).run
-        ⦃⇓ v => ⌜v = a⌝ ∧ Sees k b'⦄ := by
-      intro c s hs
-      obtain ⟨hc, hs⟩ := hs
-      have e : ({ a := c.a, x := c.x, y := c.y, sp := c.sp, pc := c.pc, ps := c.ps } : Regs) = b.regs := hc.1
-      rw [e]
-      exact hf s hs
     unfold Prog.run
-    mvcgen [hg, hf']
+    mvcgen
+    rename_i s hs
+    have e : s.regs = b.regs := hs.2.2.1
+    rw [e]
+    exact hf s hs
   | setRegs r f ih =>
     intro b a b' h
     simp only [bare] at h
     have hf := ih () { b with regs := r } a b' h
-    have hm : ⦃Sees k b⦄
-        liftHw (modCpu fun c => { c with a := r.a, x := r.x, y := r.y, sp := r.sp, pc := r.pc, ps := r.ps })
-        ⦃⇓ _ => Sees k { b with regs := r }⦄ :=
-      liftHw_sees k b r b.bus _ (fun v => modCpu_regs k b.regs r b.bus v _
-        (fun c h1 _ => by simp_all [Cpu.core, Cpu.noDma]))
     unfold Prog.run
-    mvcgen [hm, hf]
+    mvcgen [hf]
+    all_goals simp_all +zetaDelta
   | read addr f ih =>
     intro b a b' h
     simp only [bare] at h
@@ -118,7 +102,7 @@ theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b
     simp only [bare] at h
     have hf := ih false b a b' h
     have hp : ⦃Sees k b⦄ liftHw Cpu.pollNmi ⦃⇓ x => ⌜x = false⌝ ∧ Sees k b⦄ :=
-      liftHw_sees_val k b b.regs b.bus _ _ (fun v => pollNmi_sees k b.regs b.bus v)
+      liftHw_sees_val k b _ _ (fun v => pollNmi_sees k v)
     have hf' : ∀ v, ⦃fun s => ⌜v = false ∧ (Sees k b s).down⌝⦄ (f v).run
         ⦃⇓ v => ⌜v = a⌝ ∧ Sees k b'⦄ := by
       intro v s hs
@@ -130,14 +114,14 @@ theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b
     intro b a b' h
     simp only [bare] at h
     have hf := ih () b a b' h
-    have hq : ∀ g : Cpu → Cpu, (∀ c, c.noDma → c.core = b.regs → (g c).core = c.core ∧ (g c).noDma) →
+    have hq : ∀ g : Cpu → Cpu, (∀ c, c.noDma → (g c).noDma) →
         ⦃Sees k b⦄ liftHw (modCpu g) ⦃⇓ _ => Sees k b⦄ :=
-      fun g hg => liftHw_sees k b b.regs b.bus _ (fun v => modCpu_sees k b.regs b.bus v g hg)
+      fun g hg => liftHw_sees k b _ (fun v => modCpu_sees k v g hg)
     have h1 := hq (fun c => if c.runIrq && !c.prevRunIrq then { c with runIrq := false } else c)
-      (fun c h1 _ => by simp_all [Cpu.core, Cpu.noDma])
-    have h2 := hq (fun c => { c with prevNeedNmi := false }) (fun c h1 _ => by simp_all [Cpu.core, Cpu.noDma])
+      (fun c h1 => by simp_all [Cpu.noDma])
+    have h2 := hq (fun c => { c with prevNeedNmi := false }) (fun c h1 => by simp_all [Cpu.noDma])
     have h3 := hq (fun c => { c with prevRunIrq := false, prevNeedNmi := false })
-      (fun c h1 _ => by simp_all [Cpu.core, Cpu.noDma])
+      (fun c h1 => by simp_all [Cpu.noDma])
     unfold Prog.run
     cases q <;> mvcgen [h1, h2, h3, hf]
 
@@ -160,7 +144,7 @@ theorem Bare.steps_succ (k : Cartridge) (n : Nat) (b b' : Bare) (h : Bare.steps 
     ∃ b1, b.step k = some b1 ∧ Bare.steps k n b1 = some b' :=
   Option.bind_eq_some_iff.mp h
 
-theorem Cpu.interruptDue_sees (k g o v) : ⦃HwSees k g o v⦄ Cpu.interruptDue ⦃⇓ x => ⌜x = false⌝ ∧ HwSees k g o v⦄ := by
+theorem Cpu.interruptDue_sees (k v) : ⦃HwSees k v⦄ Cpu.interruptDue ⦃⇓ x => ⌜x = false⌝ ∧ HwSees k v⦄ := by
   mvcgen [Cpu.interruptDue, getCpu]
   all_goals simp_all +zetaDelta [Cpu.noDma]
 
@@ -175,7 +159,7 @@ theorem Cpu.exec_bare (k : Cartridge) (b b' : Bare) (h : b.step k = some b') :
   have h1 := Prog.run_bare k Cpu.instr b u b' hi
   have h2 : ⦃⌜False⌝⦄ Prog.run Cpu.irq ⦃⇓ _ => Sees k b'⦄ := Prog.false_pre _ _
   have hg : ⦃Sees k b'⦄ liftHw Cpu.interruptDue ⦃⇓ x => ⌜x = false⌝ ∧ Sees k b'⦄ :=
-    liftHw_sees_val k b' b'.regs b'.bus _ _ (fun v => interruptDue_sees k b'.regs b'.bus v)
+    liftHw_sees_val k b' _ _ (fun v => interruptDue_sees k v)
   mvcgen [Cpu.exec, h1, hg, h2]
   all_goals simp_all
 

@@ -99,8 +99,8 @@ def PortOk (p : Port) (v : PadsView) (h : Held) : Prop :=
 /-- The console looks like the bare machine `b` with cartridge `k`, and nothing can
 disturb a program that stays on the bare machine. -/
 abbrev Sees (k : Cartridge) (b : Bare) : Assertion (.arg Console .pure) :=
-  fun s => ⌜s.ram = b.ram ∧ s.hw.cart = k ∧ s.hw.cpu.core = b.regs ∧ s.hw.cpu.noDma ∧
+  fun s => ⌜s.ram = b.ram ∧ s.hw.cart = k ∧ s.regs = b.regs ∧ s.hw.cpu.noDma ∧
     s.hw.apu.dmc.bytesRemaining = 0 ∧ s.hw.ppu.control.nmiOnVerticalBlank = false ∧
-    s.hw.mem.openBus = b.bus ∧ PortOk b.port s.hw.ctl.view s.held⌝
+    s.bus = b.bus ∧ PortOk b.port s.hw.ctl.view s.held⌝
 
 end NES
