@@ -134,6 +134,66 @@ def watchFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) 
     if s.ctl.pollCounter != polls then rest := rest.tail
   return 0
 
+/-- A stretch of `n` instructions starting at `pc` that is proved separately: afterwards
+the RAM bytes `abs` and the stack bytes at offsets `lo..hi` from the stack pointer on
+entry may differ between runs. -/
+structure Stretch where
+  pc : UInt16
+  n : Nat
+  abs : List Nat
+  lo : Int
+  hi : Int
+  deriving Inhabited
+
+def parseStretch (w : String) : Stretch :=
+  match w.splitOn ":" with
+  | [pc, n, abs, lo, hi] =>
+    { pc := pc.toNat!.toUInt16, n := n.toNat!, abs := (abs.splitOn "+").filterMap String.toNat?,
+      lo := lo.toInt!, hi := hi.toInt! }
+  | _ => panic! "stretch: pc:n:addr+addr:lo:hi"
+
+/-- From frame `start`, for `count` frames, run the checker of `NES.Blind` on every
+instruction outside the given stretches, and say where it first refuses. -/
+def blindFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) (ws : List Stretch) : IO UInt32 := do
+  let pw : PowerOn := {}
+  let mut s := Console.powerOn cart pw {} (inputs.headD {})
+  let mut rest := inputs.drop skip
+  for _ in [1:start] do
+    let (r, s') := Console.advance cart pw (if rest.isEmpty then [{}] else rest) s
+    s := s'
+    rest := r
+  let mut T : List Nat := []
+  let mut big := 0
+  for f in [0:count] do
+    let polls := s.ctl.pollCounter
+    let frame := s.ppu.frameCount
+    s := { s with held := { s.held with next := rest.headD {} } }
+    let mut fuel := 40000
+    while fuel > 0 && s.ppu.frameCount == frame do
+      match ws.find? (·.pc == s.regs.pc) with
+      | some w =>
+        let sp := s.regs.sp.toNat
+        let stack := (List.range (w.hi - w.lo + 1).toNat).map fun (i : Nat) => (0x100 + (sp : Int) + w.lo + (i : Int)).toNat
+        for _ in [0:w.n] do
+          if s.ppu.frameCount != frame then
+            IO.println s!"frame {start + f}: the frame ends inside the stretch at {w.pc}"
+            return 1
+          s := (Cpu.exec s).2
+        T := (T ++ w.abs ++ stack).eraseDups
+        fuel := fuel - w.n
+      | none =>
+        match Cpu.execB.chk s T with
+        | some (_, s1, T1) => s := s1; T := T1
+        | none =>
+          IO.println s!"frame {start + f}: refused at pc {s.regs.pc}, differing bytes {T}"
+          return 1
+        fuel := fuel - 1
+    s := (liftHw Apu.endFrame s).2
+    if T.length > big then big := T.length
+    if s.ctl.pollCounter != polls then rest := rest.tail
+  IO.println s!"passed {count} frames; differing bytes at the end {T}; most at a frame end {big}"
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | "--watch" :: rom :: movie :: skip :: start :: count :: watch =>
@@ -142,6 +202,12 @@ def main (args : List String) : IO UInt32 := do
     let some cart := Cartridge.ofINes file {}
       | IO.eprintln "not an iNES image of mapper 0"; return 1
     watchFrom cart inputs skip.toNat! start.toNat! count.toNat! (watch.map fun w => w.toNat!.toUInt16)
+  | "--blind" :: rom :: movie :: skip :: start :: count :: ws =>
+    let file ← IO.FS.readBinFile rom
+    let inputs := (parseFm2 (← IO.FS.readFile movie)).toList
+    let some cart := Cartridge.ofINes file {}
+      | IO.eprintln "not an iNES image of mapper 0"; return 1
+    blindFrom cart inputs skip.toNat! start.toNat! count.toNat! (ws.map parseStretch)
   | ["--partial", rom, movie, skip, start, count, mask, forkPc, joinPc] =>
     let file ← IO.FS.readBinFile rom
     let inputs := (parseFm2 (← IO.FS.readFile movie)).toList
