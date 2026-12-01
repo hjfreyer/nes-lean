@@ -14,7 +14,7 @@ needs: running the PPU never changes the console's RAM. -/
 namespace NES
 
 /-- The registers a program can observe. -/
-def Cpu.core (c : Cpu) : UInt8 × UInt8 × UInt8 × UInt8 × UInt16 × UInt8 := (c.a, c.x, c.y, c.sp, c.pc, c.ps)
+def Cpu.core (c : Cpu) : Regs := { a := c.a, x := c.x, y := c.y, sp := c.sp, pc := c.pc, ps := c.ps }
 
 /-- No DMA is running or asked for, and no interrupt is on its way. -/
 def Cpu.noDma (c : Cpu) : Prop :=
@@ -25,7 +25,7 @@ def Cpu.noDma (c : Cpu) : Prop :=
 to run undisturbed: the RAM is `r`, the cartridge `k`, the registers `g`; the sample
 channel is idle, the PPU's NMI output is off, and neither a DMA nor an interrupt is under
 way. -/
-abbrev Sees (r : ByteArray) (k : Cartridge) (g : UInt8 × UInt8 × UInt8 × UInt8 × UInt16 × UInt8) :
+abbrev Sees (r : ByteArray) (k : Cartridge) (g : Regs) :
     Assertion (.arg Console .pure) :=
   fun s => ⌜s.mem.internalRam = r ∧ s.cart = k ∧ s.cpu.core = g ∧ s.cpu.noDma ∧ s.apu.dmc.bytesRemaining = 0 ∧
     s.ppu.control.nmiOnVerticalBlank = false⌝
