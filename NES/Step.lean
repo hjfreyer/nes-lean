@@ -47,19 +47,19 @@ theorem Prog.bare_quirk (k) (q : Quirk) (b : Bare) : (Cpu.quirk q).bare k b = so
 
 /-- A read of ROM. -/
 theorem Bare.read_rom (k) (b : Bare) (a : UInt16) (ha : a ≥ 0x8000) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
-    b.read k a = some (busByte b.ram k a, { b with bus := busByte b.ram k a, port := b.port.tick }) := by
+    b.read k a = some (busByte b.ram k a, { b with bus := busByte b.ram k a, port := b.port.tick, hw := b.hw.rd }) := by
   simp [Bare.read, hI, ha]
 
 /-- A read of RAM. -/
 theorem Bare.read_ram (k) (b : Bare) (a : UInt16) (ha : a < 0x2000) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
     b.read k a = some (b.ram[(a &&& 0x07FF).toNat]!,
-      { b with bus := b.ram[(a &&& 0x07FF).toNat]!, port := b.port.tick }) := by
+      { b with bus := b.ram[(a &&& 0x07FF).toNat]!, port := b.port.tick, hw := b.hw.rd }) := by
   simp [Bare.read, hI, ha, busByte]
 
 /-- A write to RAM. -/
 theorem Bare.write_ram (b : Bare) (a : UInt16) (v : UInt8) (ha : a < 0x2000)
     (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
-    b.write a v = some { b with ram := b.ram.set! (a &&& 0x07FF).toNat v, bus := v, port := b.port.tick } := by
+    b.write a v = some { b with ram := b.ram.set! (a &&& 0x07FF).toNat v, bus := v, port := b.port.tick, hw := b.hw.wr } := by
   simp [Bare.write, hI, ha]
 
 theorem Bare.steps_zero (k) (b : Bare) : Bare.steps k 0 b = some b := rfl
@@ -95,13 +95,13 @@ theorem stack_idx (sp : UInt8) : ((sp.toUInt16 + 256) &&& 0x07FF).toNat = 0x100 
 /-- A push. -/
 theorem Bare.write_stack (b : Bare) (sp v : UInt8) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
     b.write (sp.toUInt16 + 256) v =
-      some { b with ram := b.ram.set! (0x100 + sp.toNat) v, bus := v, port := b.port.tick } := by
+      some { b with ram := b.ram.set! (0x100 + sp.toNat) v, bus := v, port := b.port.tick, hw := b.hw.wr } := by
   rw [Bare.write_ram b _ v (stack_lt sp) hI, stack_idx]
 
 /-- A pull. -/
 theorem Bare.read_stack (k) (b : Bare) (sp : UInt8) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
     b.read k (256 + sp.toUInt16) = some (b.ram[0x100 + sp.toNat]!,
-      { b with bus := b.ram[0x100 + sp.toNat]!, port := b.port.tick }) := by
+      { b with bus := b.ram[0x100 + sp.toNat]!, port := b.port.tick, hw := b.hw.rd }) := by
   rw [UInt16.add_comm, Bare.read_ram k b _ (stack_lt sp) hI, stack_idx]
 
 /-! ## The controller ports -/
@@ -109,17 +109,17 @@ theorem Bare.read_stack (k) (b : Bare) (sp : UInt8) (hI : b.regs.ps &&& PSFlags.
 /-- A write to $4016: it reaches the pads two cycles later. -/
 theorem Bare.write_4016 (b : Bare) (v : UInt8) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
     b.write 0x4016 v = if b.port.tick.pending = none then
-      some { b with bus := v, port := { b.port.tick with pending := some (v, false) } } else none := by
+      some { b with bus := v, port := { b.port.tick with pending := some (v, false) }, hw := b.hw.wrPort v } else none := by
   simp [Bare.write, hI]
 
 theorem Bare.read_4016 (k) (b : Bare) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
     b.read k 0x4016 = if b.port.tick.pending = none then some ((b.port.tick.read 0x4016 b.bus).1,
-      { b with bus := (b.port.tick.read 0x4016 b.bus).1, port := (b.port.tick.read 0x4016 b.bus).2 }) else none := by
+      { b with bus := (b.port.tick.read 0x4016 b.bus).1, port := (b.port.tick.read 0x4016 b.bus).2, hw := b.hw.rdPort }) else none := by
   simp [Bare.read, hI]
 
 theorem Bare.read_4017 (k) (b : Bare) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
     b.read k 0x4017 = if b.port.tick.pending = none then some ((b.port.tick.read 0x4017 b.bus).1,
-      { b with bus := (b.port.tick.read 0x4017 b.bus).1, port := (b.port.tick.read 0x4017 b.bus).2 }) else none := by
+      { b with bus := (b.port.tick.read 0x4017 b.bus).1, port := (b.port.tick.read 0x4017 b.bus).2, hw := b.hw.rdPort }) else none := by
   simp [Bare.read, hI]
 
 /-! ## The I flag survives everything but `sei`, `cli`, `plp` and `rti` -/

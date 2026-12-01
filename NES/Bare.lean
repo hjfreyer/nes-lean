@@ -44,12 +44,32 @@ def Port.tick (p : Port) : Port :=
   | some (v, false) => { p with pending := some (v, true) }
   | some (v, true) => p.strobe v
 
-/-- The bare machine. The ROM is fixed. -/
+/-- The hardware across one bus cycle of a program that nothing disturbs: the clocks move,
+the PPU and the audio catch up, a pending write to $4016 comes a cycle closer, and `mid`
+is what the access itself does to the hardware. Nothing here is given any of the
+program's data. -/
+def Hw.cycle (forRead : Bool) (mid : Hw → Hw) (h : Hw) : Hw :=
+  let h := (Cpu.startCpuCycleHw forRead h).2
+  let h := mid { h with ctl := ControlManager.stepWrites h.ctl }
+  (Cpu.endCpuCycleHw forRead true h).2
+
+/-- The hardware across a read of RAM or ROM. -/
+def Hw.rd : Hw → Hw := Hw.cycle true id
+/-- The hardware across a write to RAM. -/
+def Hw.wr : Hw → Hw := Hw.cycle false id
+/-- The hardware across a read of a controller port. -/
+def Hw.rdPort : Hw → Hw := Hw.cycle true fun h => { h with ctl := ControlManager.noteRead h.ctl }
+/-- The hardware across a write of `v` to $4016. -/
+def Hw.wrPort (v : UInt8) : Hw → Hw := Hw.cycle false fun h => (ControlManager.writeRam 0x4016 v h).2
+
+/-- The bare machine. The ROM is fixed. `hw` is the hardware, which the program cannot
+see; each bus cycle moves it along by one of the four functions above. -/
 structure Bare where
   regs : Regs
   ram : ByteArray
   bus : UInt8 := 0
   port : Port := {}
+  hw : Hw
 
 /-- What a read of RAM or ROM returns. -/
 def busByte (r : ByteArray) (k : Cartridge) (addr : UInt16) : UInt8 :=
@@ -69,38 +89,42 @@ def Port.read (p : Port) (addr : UInt16) (bus : UInt8) : UInt8 × Port :=
 def Bare.read (k : Cartridge) (addr : UInt16) (b : Bare) : Option (UInt8 × Bare) :=
   if b.regs.ps &&& PSFlags.interrupt = 0 then none
   else if addr < 0x2000 ∨ addr ≥ 0x8000 then
-    some (busByte b.ram k addr, { b with bus := busByte b.ram k addr, port := b.port.tick })
+    some (busByte b.ram k addr, { b with bus := busByte b.ram k addr, port := b.port.tick, hw := b.hw.rd })
   else if (addr = 0x4016 ∨ addr = 0x4017) ∧ b.port.tick.pending = none then
     some ((b.port.tick.read addr b.bus).1,
-      { b with bus := (b.port.tick.read addr b.bus).1, port := (b.port.tick.read addr b.bus).2 })
+      { b with bus := (b.port.tick.read addr b.bus).1, port := (b.port.tick.read addr b.bus).2, hw := b.hw.rdPort })
   else none
 
 /-- One write cycle on the bare machine. -/
 def Bare.write (addr : UInt16) (v : UInt8) (b : Bare) : Option Bare :=
   if b.regs.ps &&& PSFlags.interrupt = 0 then none
   else if addr < 0x2000 then
-    some { b with ram := b.ram.set! (addr &&& 0x07FF).toNat v, bus := v, port := b.port.tick }
+    some { b with ram := b.ram.set! (addr &&& 0x07FF).toNat v, bus := v, port := b.port.tick, hw := b.hw.wr }
   else if addr = 0x4016 ∧ b.port.tick.pending = none then
-    some { b with bus := v, port := { b.port.tick with pending := some (v, false) } }
+    some { b with bus := v, port := { b.port.tick with pending := some (v, false) }, hw := b.hw.wrPort v }
   else none
 
 /-- The console's controller state agrees with the bare machine's. -/
 def PortOk (p : Port) (v : PadsView) (h : Held) : Prop :=
   h.pad1 = p.held1 ∧ h.next.pad1 = p.held1 ∧ h.pad2 = p.held2 ∧ h.next.pad2 = p.held2 ∧
   match p.pending with
-  | none => v = { pad1 := p.pad1, pad2 := p.pad2, writePending := 0, writeValue := p.lastWrite }
+  | none => h.shift1 = p.pad1 ∧ h.shift2 = p.pad2 ∧ v = { writePending := 0, writeValue := p.lastWrite }
   | some (w, false) =>
-    v = { pad1 := p.pad1, pad2 := p.pad2, writePending := 1, writeValue := w } ∨
-    v = { pad1 := p.pad1, pad2 := p.pad2, writePending := 2, writeValue := w }
+    h.shift1 = p.pad1 ∧ h.shift2 = p.pad2 ∧
+    (v = { writePending := 1, writeValue := w } ∨ v = { writePending := 2, writeValue := w })
   | some (w, true) =>
-    v = { pad1 := p.pad1, pad2 := p.pad2, writePending := 1, writeValue := w } ∨
-    v = { pad1 := (p.strobe w).pad1, pad2 := (p.strobe w).pad2, writePending := 0, writeValue := w }
+    (h.shift1 = p.pad1 ∧ h.shift2 = p.pad2 ∧ v = { writePending := 1, writeValue := w }) ∨
+    (h.shift1 = (p.strobe w).pad1 ∧ h.shift2 = (p.strobe w).pad2 ∧ v = { writePending := 0, writeValue := w })
 
-/-- The console looks like the bare machine `b` with cartridge `k`, and nothing can
-disturb a program that stays on the bare machine. -/
+/-- The console looks like the bare machine `b` with cartridge `k`, hardware aside, and
+nothing can disturb a program that stays on the bare machine. -/
 abbrev Sees (k : Cartridge) (b : Bare) : Assertion (.arg Console .pure) :=
   fun s => ⌜s.ram = b.ram ∧ s.hw.cart = k ∧ s.regs = b.regs ∧ s.hw.cpu.noDma ∧
     s.hw.apu.dmc.bytesRemaining = 0 ∧ s.hw.ppu.control.nmiOnVerticalBlank = false ∧
     s.bus = b.bus ∧ PortOk b.port s.hw.ctl.view s.held⌝
+
+/-- The same, and the hardware is exactly the bare machine's. -/
+abbrev SeesHw (k : Cartridge) (b : Bare) : Assertion (.arg Console .pure) :=
+  fun s => ⌜(Sees k b s).down ∧ s.hw = b.hw⌝
 
 end NES

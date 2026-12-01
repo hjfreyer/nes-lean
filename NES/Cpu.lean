@@ -35,24 +35,26 @@ def padStrobe (value pressed : UInt8) (pad : Controller) : Controller :=
   if pad.strobe && !strobe then { pad with strobe := strobe, stateBuffer := pressed }
   else { pad with strobe := strobe }
 
-/-- `NesControlManager::ReadRam` as a function: `bus` is the open bus value, `held1` and
-`held2` the buttons the pads see. The top three bits are not driven and keep the open bus
-value. -/
-def readPort (addr : UInt16) (bus held1 held2 : UInt8) (c : ControlManager) : UInt8 × ControlManager :=
+/-- `NesControlManager::ReadRam` as a function of the controllers: `bus` is the open bus
+value. The top three bits are not driven and keep the open bus value. -/
+def readPort (addr : UInt16) (bus : UInt8) (h : Held) : UInt8 × Held :=
   let base := bus &&& 0xE0
   if addr == 0x4016 then
-    let (v, pad) := padRead held1 c.pad1
-    (base ||| v, { c with pad1 := pad, wasInputRead := true })
+    let (v, pad) := padRead h.pad1 h.shift1
+    (base ||| v, { h with shift1 := pad })
   else
-    let (v, pad) := padRead held2 c.pad2
-    (base ||| v, { c with pad2 := pad, wasInputRead := true })
+    let (v, pad) := padRead h.pad2 h.shift2
+    (base ||| v, { h with shift2 := pad })
+
+/-- The hardware's part of a read of $4016 or $4017: it notes that the program looked. -/
+def noteRead (c : ControlManager) : ControlManager := { c with wasInputRead := true }
 
 /-- `NesControlManager::ReadRam`: a CPU read of $4016 or $4017. -/
 def readRam (addr : UInt16) : CM UInt8 :=
   modifyGet fun s => match s with
     | ⟨hw, regs, bus, ram, held⟩ =>
-      let (v, ctl) := readPort addr bus held.pad1 held.pad2 hw.ctl
-      (v, ⟨{ hw with ctl := ctl }, regs, bus, ram, held⟩)
+      let (v, held) := readPort addr bus held
+      (v, ⟨{ hw with ctl := noteRead hw.ctl }, regs, bus, ram, held⟩)
 
 /-- `NesControlManager::WriteRam`: a CPU write to $4016. The OUT pins only change at the
 start of a "put" cycle, one or two CPU cycles later. -/
@@ -60,21 +62,23 @@ def writeRam (addr : UInt16) (value : UInt8) : M Unit := do
   let odd := (← getCpu).cycleCount &&& 0x01 != 0
   modCtl fun c => { c with writeAddr := addr, writeValue := value, writePending := if odd then 1 else 2 }
 
-/-- `NesControlManager::ProcessWrites` as a function: a pending write to $4016 comes one
-cycle closer, and reaches the pads when the count runs out. -/
-def stepWrites (held1 held2 : UInt8) (c : ControlManager) : ControlManager :=
-  if c.writePending > 0 then
-    let c := { c with writePending := c.writePending - 1 }
-    if c.writePending == 0 then
-      { c with pad1 := padStrobe c.writeValue held1 c.pad1, pad2 := padStrobe c.writeValue held2 c.pad2 }
-    else c
-  else c
+/-- `NesControlManager::ProcessWrites`, the hardware's part: a pending write to $4016 comes
+one cycle closer. -/
+def stepWrites (c : ControlManager) : ControlManager :=
+  if c.writePending > 0 then { c with writePending := c.writePending - 1 } else c
+
+/-- `NesControlManager::ProcessWrites`, the controllers' part: when the count runs out the
+write reaches the pads. -/
+def strobePads (c : ControlManager) (h : Held) : Held :=
+  if c.writePending == 1 then
+    { h with shift1 := padStrobe c.writeValue h.pad1 h.shift1, shift2 := padStrobe c.writeValue h.pad2 h.shift2 }
+  else h
 
 /-- `NesControlManager::ProcessWrites`. -/
 def processWrites : CM Unit :=
   modify fun s => match s with
     | ⟨hw, regs, bus, ram, held⟩ =>
-      ⟨{ hw with ctl := stepWrites held.pad1 held.pad2 hw.ctl }, regs, bus, ram, held⟩
+      ⟨{ hw with ctl := stepWrites hw.ctl }, regs, bus, ram, strobePads hw.ctl held⟩
 
 end ControlManager
 
@@ -158,8 +162,7 @@ def startCpuCycleHw (forRead : Bool) : M Unit := do
 def startCpuCycle (forRead : Bool) : CM Unit := do
   liftHw (startCpuCycleHw forRead)
   sampleHeld
-  if (← get).ctl.writePending > 0 then
-    ControlManager.processWrites
+  ControlManager.processWrites
 
 /-- The hardware's part of `EndCpuCycle`. `irqDisabled` is the CPU's I flag: the one bit
 of the registers the interrupt logic looks at. -/

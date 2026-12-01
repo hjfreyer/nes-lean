@@ -18,17 +18,15 @@ def Cpu.noDma (c : Cpu) : Prop :=
   c.needHalt = false ∧ c.dmcDmaRunning = false ∧ c.spriteDmaTransfer = false ∧
   c.nmiFlag = false ∧ c.needNmi = false ∧ c.prevNeedNmi = false ∧ c.runIrq = false ∧ c.prevRunIrq = false
 
-/-- What the controller ports hold, as far as a program can tell: the two pads' shift
-registers and a write to $4016 that is still on its way to them. -/
+/-- What the hardware knows of the controller ports: a write to $4016 that is still on its
+way to the pads. -/
 structure PadsView where
-  pad1 : Controller := {}
-  pad2 : Controller := {}
   writePending : UInt8 := 0
   writeValue : UInt8 := 0
   deriving DecidableEq, Inhabited
 
 def ControlManager.view (c : ControlManager) : PadsView :=
-  { pad1 := c.pad1, pad2 := c.pad2, writePending := c.writePending, writeValue := c.writeValue }
+  { writePending := c.writePending, writeValue := c.writeValue }
 
 /-- The hardware's share of `Sees`, together with the state `v` of the controller ports:
 nothing is about to disturb the program. The registers and the bus are not hardware

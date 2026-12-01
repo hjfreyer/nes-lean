@@ -1,4 +1,4 @@
-import NES.Cycles
+import NES.Exact
 open Std.Do
 set_option linter.deprecated false
 
@@ -9,7 +9,9 @@ up (`none`) as soon as the program does something that needs the rest of the con
 access outside RAM and ROM, a bus cycle with the I flag clear, or a look at the cycle
 counter. `Prog.run_bare` says that whenever the bare run succeeds, the run on the whole
 console does exactly the same to RAM and the registers, for any PPU position and audio
-state, as long as nothing can interrupt (`Sees`). -/
+state, as long as nothing can interrupt (`Sees`), and its hardware ends up exactly where
+the bare machine's `hw` says (`SeesHw`): a function of the hardware before and of which
+bus cycles ran, never of the data. -/
 
 namespace NES
 
@@ -37,16 +39,10 @@ theorem false_pre {α} (m : CM α) (Q : PostCond α (.arg Console .pure)) : ⦃�
   intro s h
   exact absurd h (by simp)
 
-theorem pollNmi_sees (k v) : ⦃HwSees k v⦄ Cpu.pollNmi ⦃⇓ x => ⌜x = false⌝ ∧ HwSees k v⦄ := by
-  have hm : ⦃⌜False⌝⦄ (modCpu fun c => { c with needNmi := false }) ⦃⇓ _ => HwSees k v⦄ := by
-    intro s h; exact absurd h (by simp)
-  mvcgen [Cpu.pollNmi, getCpu, hm]
-  all_goals simp_all +zetaDelta [Cpu.noDma]
-
-/-- If the bare run succeeds, the console does the same. -/
+/-- If the bare run succeeds, the console does the same, hardware included. -/
 theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b' : Bare),
     p.bare k b = some (a, b') →
-    ⦃Sees k b⦄ p.run ⦃⇓ v => ⌜v = a⌝ ∧ Sees k b'⦄ := by
+    ⦃SeesHw k b⦄ p.run ⦃⇓ v => ⌜v = a⌝ ∧ SeesHw k b'⦄ := by
   induction p with
   | done a0 =>
     intro b a b' h
@@ -61,7 +57,7 @@ theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b
     unfold Prog.run
     mvcgen
     rename_i s hs
-    have e : s.regs = b.regs := hs.2.2.1
+    have e : s.regs = b.regs := hs.1.2.2.1
     rw [e]
     exact hf s hs
   | setRegs r f ih =>
@@ -70,17 +66,18 @@ theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b
     have hf := ih () { b with regs := r } a b' h
     unfold Prog.run
     mvcgen [hf]
-    all_goals simp_all +zetaDelta
+    obtain ⟨⟨a1, a2, a3, a4, a5, a6, a7, a8⟩, a9⟩ := ‹_ ∧ _›
+    exact ⟨⟨a1, a2, rfl, a4, a5, a6, a7, a8⟩, a9⟩
   | read addr f ih =>
     intro b a b' h
     simp only [bare] at h
     split at h
     · rename_i v b1 hr
       have hf := ih v b1 a b' h
-      have hrd := Cpu.memoryRead_bare k b addr v b1 hr
+      have hrd := Cpu.memoryRead_bareHw k b addr v b1 hr
       unfold Prog.run
-      have hf' : ∀ x, ⦃fun s => ⌜x = v ∧ (Sees k b1 s).down⌝⦄ (f x).run
-          ⦃⇓ v => ⌜v = a⌝ ∧ Sees k b'⦄ := by
+      have hf' : ∀ x, ⦃fun s => ⌜x = v ∧ (SeesHw k b1 s).down⌝⦄ (f x).run
+          ⦃⇓ v => ⌜v = a⌝ ∧ SeesHw k b'⦄ := by
         intro x s hs
         obtain ⟨rfl, hs⟩ := hs
         exact hf s hs
@@ -92,7 +89,7 @@ theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b
     split at h
     · rename_i b1 hw
       have hf := ih () b1 a b' h
-      have hwr := Cpu.memoryWrite_bare k b addr v b1 hw
+      have hwr := Cpu.memoryWrite_bareHw k b addr v b1 hw
       unfold Prog.run
       mvcgen [hwr, hf]
     · simp at h
@@ -101,10 +98,9 @@ theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b
     intro b a b' h
     simp only [bare] at h
     have hf := ih false b a b' h
-    have hp : ⦃Sees k b⦄ liftHw Cpu.pollNmi ⦃⇓ x => ⌜x = false⌝ ∧ Sees k b⦄ :=
-      liftHw_sees_val k b _ _ (fun v => pollNmi_sees k v)
-    have hf' : ∀ v, ⦃fun s => ⌜v = false ∧ (Sees k b s).down⌝⦄ (f v).run
-        ⦃⇓ v => ⌜v = a⌝ ∧ Sees k b'⦄ := by
+    have hp := liftHw_idle k b Cpu.pollNmi false Cpu.pollNmi_idle
+    have hf' : ∀ v, ⦃fun s => ⌜v = false ∧ (SeesHw k b s).down⌝⦄ (f v).run
+        ⦃⇓ v => ⌜v = a⌝ ∧ SeesHw k b'⦄ := by
       intro v s hs
       obtain ⟨rfl, hs⟩ := hs
       exact hf s hs
@@ -114,14 +110,20 @@ theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b
     intro b a b' h
     simp only [bare] at h
     have hf := ih () b a b' h
-    have hq : ∀ g : Cpu → Cpu, (∀ c, c.noDma → (g c).noDma) →
-        ⦃Sees k b⦄ liftHw (modCpu g) ⦃⇓ _ => Sees k b⦄ :=
-      fun g hg => liftHw_sees k b _ (fun v => modCpu_sees k v g hg)
+    have hq : ∀ g : Cpu → Cpu, (∀ c : Cpu, c.noDma → g c = c) →
+        ⦃SeesHw k b⦄ liftHw (modCpu g) ⦃⇓ _ => SeesHw k b⦄ := by
+      intro g hg
+      have := liftHw_idle k b (modCpu g) () (fun hw hd => by rw [modCpu_apply, hg _ hd])
+      intro s hs
+      have w := this s hs
+      simp [wp, StateT.run, Id.run] at w ⊢
+      exact w
     have h1 := hq (fun c => if c.runIrq && !c.prevRunIrq then { c with runIrq := false } else c)
       (fun c h1 => by simp_all [Cpu.noDma])
-    have h2 := hq (fun c => { c with prevNeedNmi := false }) (fun c h1 => by simp_all [Cpu.noDma])
+    have h2 := hq (fun c => { c with prevNeedNmi := false })
+      (fun c h1 => by cases c; simp_all [Cpu.noDma])
     have h3 := hq (fun c => { c with prevRunIrq := false, prevNeedNmi := false })
-      (fun c h1 => by simp_all [Cpu.noDma])
+      (fun c h1 => by cases c; simp_all [Cpu.noDma])
     unfold Prog.run
     cases q <;> mvcgen [h1, h2, h3, hf]
 
@@ -144,29 +146,24 @@ theorem Bare.steps_succ (k : Cartridge) (n : Nat) (b b' : Bare) (h : Bare.steps 
     ∃ b1, b.step k = some b1 ∧ Bare.steps k n b1 = some b' :=
   Option.bind_eq_some_iff.mp h
 
-theorem Cpu.interruptDue_sees (k v) : ⦃HwSees k v⦄ Cpu.interruptDue ⦃⇓ x => ⌜x = false⌝ ∧ HwSees k v⦄ := by
-  mvcgen [Cpu.interruptDue, getCpu]
-  all_goals simp_all +zetaDelta [Cpu.noDma]
-
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 4000000 in
 /-- If the bare machine can run one instruction, the console's `Cpu.exec` does the same
 to RAM and the registers, whatever the PPU and the audio are doing, and takes no
 interrupt. -/
 theorem Cpu.exec_bare (k : Cartridge) (b b' : Bare) (h : b.step k = some b') :
-    ⦃Sees k b⦄ Cpu.exec ⦃⇓ _ => Sees k b'⦄ := by
+    ⦃SeesHw k b⦄ Cpu.exec ⦃⇓ _ => SeesHw k b'⦄ := by
   obtain ⟨u, hi⟩ := Bare.step_eq k b b' h
   have h1 := Prog.run_bare k Cpu.instr b u b' hi
-  have h2 : ⦃⌜False⌝⦄ Prog.run Cpu.irq ⦃⇓ _ => Sees k b'⦄ := Prog.false_pre _ _
-  have hg : ⦃Sees k b'⦄ liftHw Cpu.interruptDue ⦃⇓ x => ⌜x = false⌝ ∧ Sees k b'⦄ :=
-    liftHw_sees_val k b' _ _ (fun v => interruptDue_sees k v)
+  have h2 : ⦃⌜False⌝⦄ Prog.run Cpu.irq ⦃⇓ _ => SeesHw k b'⦄ := Prog.false_pre _ _
+  have hg := liftHw_idle k b' Cpu.interruptDue false Cpu.interruptDue_idle
   mvcgen [Cpu.exec, h1, hg, h2]
-  all_goals simp_all
+  all_goals first | assumption | (exact (‹True ∧ _›).2) | (exact (‹_ = false ∧ _›).2) | (simp_all; done)
 
 set_option maxRecDepth 100000 in
 /-- The same for `n` instructions in a row. -/
 theorem Cpu.execs_bare (k : Cartridge) (n : Nat) : ∀ (b b' : Bare), Bare.steps k n b = some b' →
-    ⦃Sees k b⦄ Cpu.execs n ⦃⇓ _ => Sees k b'⦄ := by
+    ⦃SeesHw k b⦄ Cpu.execs n ⦃⇓ _ => SeesHw k b'⦄ := by
   induction n with
   | zero =>
     intro b b' h

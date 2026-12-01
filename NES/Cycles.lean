@@ -41,18 +41,23 @@ theorem Cpu.sampleHeld_sees (k b) : ⦃Sees k b⦄ Cpu.sampleHeld ⦃⇓ _ => Se
 /-- A pending write to $4016 moves one cycle closer to the pads, on the console as on the
 bare machine. -/
 theorem PortOk.tick {p : Port} {v : PadsView} {h : Held} (hk : PortOk p v h) (c : ControlManager)
-    (hc : c.view = v) : PortOk p.tick (ControlManager.stepWrites h.pad1 h.pad2 c).view h := by
+    (hc : c.view = v) :
+    PortOk p.tick (ControlManager.stepWrites c).view (ControlManager.strobePads c h) := by
   subst hc
   unfold PortOk at hk ⊢
   obtain ⟨h1, h2, h3, h4, hv⟩ := hk
+  have e1 : (ControlManager.strobePads c h).pad1 = h.pad1 := by unfold ControlManager.strobePads; split <;> rfl
+  have e2 : (ControlManager.strobePads c h).pad2 = h.pad2 := by unfold ControlManager.strobePads; split <;> rfl
+  have e3 : (ControlManager.strobePads c h).next = h.next := by unfold ControlManager.strobePads; split <;> rfl
+  rw [e1, e2, e3]
   rcases hp : p.pending with _ | ⟨w, _ | _⟩
-  · simp_all [Port.tick, ControlManager.stepWrites, ControlManager.view]
+  · simp_all [Port.tick, ControlManager.stepWrites, ControlManager.strobePads, ControlManager.view, PadsView.mk.injEq]
   · simp only [hp] at hv
-    rcases hv with hv | hv <;>
-      simp_all [Port.tick, Port.strobe, ControlManager.stepWrites, ControlManager.view, PadsView.mk.injEq]
+    obtain ⟨q1, q2, hv | hv⟩ := hv <;>
+      simp_all [Port.tick, Port.strobe, ControlManager.stepWrites, ControlManager.strobePads, ControlManager.view, PadsView.mk.injEq]
   · simp only [hp] at hv
-    rcases hv with hv | hv <;>
-      simp_all [Port.tick, Port.strobe, ControlManager.stepWrites, ControlManager.view, PadsView.mk.injEq]
+    rcases hv with ⟨q1, q2, hv⟩ | ⟨q1, q2, hv⟩ <;>
+      simp_all [Port.tick, Port.strobe, ControlManager.stepWrites, ControlManager.strobePads, ControlManager.view, PadsView.mk.injEq]
 
 theorem Cpu.startCpuCycleHw_sees (k v) (forRead : Bool) :
     ⦃HwSees k v⦄ Cpu.startCpuCycleHw forRead ⦃⇓ _ => HwSees k v⦄ := by
@@ -65,15 +70,8 @@ theorem Cpu.startCpuCycle_sees (k b) (forRead : Bool) :
     ⦃Sees k b⦄ Cpu.startCpuCycle forRead ⦃⇓ _ => Sees k { b with port := b.port.tick }⦄ := by
   have h := liftHw_sees k b _ (fun v => Cpu.startCpuCycleHw_sees k v forRead)
   mvcgen [Cpu.startCpuCycle, h, Cpu.sampleHeld_sees, ControlManager.processWrites]
-  all_goals first
-    | (rename_i s hs hw t
-       obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := hs
-       exact ⟨a1, a2, a3, a4, a5, a6, a7, PortOk.tick a8 _ rfl⟩)
-    | (rename_i s hs hw
-       obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := hs
-       have e : ControlManager.stepWrites s.held.pad1 s.held.pad2 s.hw.ctl = s.hw.ctl := by
-         simp only [ControlManager.stepWrites]; split <;> simp_all
-       exact ⟨a1, a2, a3, a4, a5, a6, a7, e ▸ PortOk.tick a8 _ rfl⟩)
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := ‹_ ∧ _›
+  exact ⟨a1, a2, a3, a4, a5, a6, a7, PortOk.tick a8 _ rfl⟩
 
 theorem Cpu.endCpuCycleHw_sees (k v) (forRead : Bool) :
     ⦃HwSees k v⦄ Cpu.endCpuCycleHw forRead true ⦃⇓ _ => HwSees k v⦄ := by
@@ -174,15 +172,14 @@ theorem ControlManager.readRam_sees (k b) (addr : UInt16) (ha : addr = 0x4016 �
     ⦃Sees k b⦄ ControlManager.readRam addr
     ⦃⇓ x => ⌜x = (b.port.read addr b.bus).1⌝ ∧ Sees k { b with port := (b.port.read addr b.bus).2 }⦄ := by
   mvcgen [ControlManager.readRam]
-  rename_i s hs t
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := hs
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := ‹_ ∧ _›
   unfold PortOk at a8
   simp only [hp] at a8
-  obtain ⟨p1, p2, p3, p4, pv⟩ := a8
+  obtain ⟨p1, p2, p3, p4, q1, q2, pv⟩ := a8
   simp only [ControlManager.view, PadsView.mk.injEq] at pv
-  obtain ⟨v1, v2, v3, v4⟩ := pv
+  obtain ⟨v3, v4⟩ := pv
   rcases ha with rfl | rfl <;>
-    simp_all +zetaDelta [ControlManager.readPort, Port.read, PortOk, ControlManager.view]
+    simp_all +zetaDelta [ControlManager.readPort, ControlManager.noteRead, Port.read, PortOk, ControlManager.view]
 
 /-- A read of a controller port takes one cycle and shifts one button out. -/
 theorem Cpu.memoryRead_port (k b) (addr : UInt16) (ha : addr = 0x4016 ∨ addr = 0x4017)
@@ -239,14 +236,13 @@ theorem Cpu.memoryWrite_port (k b) (v : UInt8) (hp : b.port.tick.pending = none)
     obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := hs
     unfold PortOk at a8
     simp only [hp] at a8
-    obtain ⟨p1, p2, p3, p4, pv⟩ := a8
+    obtain ⟨p1, p2, p3, p4, q1, q2, pv⟩ := a8
     simp [liftHw_apply, wp, StateT.run, Id.run] at this ⊢
     obtain ⟨c1, c2, c3, c4, c7⟩ := this
     refine ⟨a1, c1, a3, c2, c3, c4, a7, ?_⟩
     unfold PortOk
-    refine ⟨p1, p2, p3, p4, ?_⟩
-    simp only [pv] at c7
-    exact c7
+    refine ⟨p1, p2, p3, p4, q1, q2, ?_⟩
+    first | (simp only [pv] at c7; exact c7) | simp_all
   have hl := latchBus_sees k { b with port := { b.port.tick with pending := some (v, false) } } v
   mvcgen [Cpu.memoryWrite, Cpu.startCpuCycle_sees, hend, memWrite, hw, hl, getOpenBus]
   all_goals simp_all +zetaDelta

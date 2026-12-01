@@ -350,8 +350,6 @@ structure ControlManager where
   writeAddr : UInt16 := 0
   writeValue : UInt8 := 0
   writePending : UInt8 := 0
-  pad1 : Controller := {}
-  pad2 : Controller := {}
   pollCounter : UInt32 := 0
   lagCounter : UInt32 := 0
   wasInputRead : Bool := false
@@ -390,13 +388,18 @@ structure Hw where
   ctl : ControlManager := {}
   deriving Inhabited, DecidableEq
 
-/-- The buttons. `next` is what the person is holding. `pad1`, `pad2`, `resetPressed` and
-`powerPressed` are what the console saw when it last sampled them (`pressed` in Mesen's
-controllers, and its `SystemActionManager`); `polls` is `pollCounter` at that moment. -/
+/-- The controllers and the person holding them. `next` is what the person is holding.
+`pad1`, `pad2`, `resetPressed` and `powerPressed` are what the console saw when it last
+sampled them (`pressed` in Mesen's controllers, and its `SystemActionManager`); `polls` is
+`pollCounter` at that moment. `shift1` and `shift2` are the pads' strobe lines and shift
+registers. Everything that knows which buttons are down is here, and none of it is in
+`Hw`. -/
 structure Held where
   next : Input := {}
   pad1 : UInt8 := 0
   pad2 : UInt8 := 0
+  shift1 : Controller := {}
+  shift2 : Controller := {}
   resetPressed : Bool := false
   powerPressed : Bool := false
   polls : UInt32 := 0
