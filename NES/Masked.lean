@@ -36,6 +36,8 @@ def ofBool (b : Bool) : MBit := ⟨b, false⟩
 
 def top : MBit := ⟨false, true⟩
 
+def not (m : MBit) : MBit := ⟨!m.val && !m.unk, m.unk⟩
+
 theorem ofBool_has (b : Bool) : (ofBool b).Has b := by simp [Has, ofBool]
 
 theorem top_has (b : Bool) : top.Has b := by simp [Has, top]
@@ -118,6 +120,26 @@ def join (a b : MByte) : MByte :=
   let unk := a.unk ||| b.unk ||| (a.val ^^^ b.val)
   ⟨a.val &&& ~~~unk, unk⟩
 
+/-- A byte from its value and a mask of unknown bits. -/
+def ofMask (v unk : UInt8) : MByte := ⟨v &&& ~~~unk, unk⟩
+
+/-- Replace the bits in `flag` by `b` (used for the status flags). -/
+def setBit (a : MByte) (flag : UInt8) (b : MBit) : MByte :=
+  ⟨(a.val &&& ~~~flag) ||| (if b.val then flag else 0),
+   (a.unk &&& ~~~flag) ||| (if b.unk then flag else 0)⟩
+
+/-- Is any bit of `flag` set? Meant for a single-bit `flag`. -/
+def test (a : MByte) (flag : UInt8) : MBit :=
+  if a.val &&& flag == 0 then (if a.unk &&& flag == 0 then ⟨false, false⟩ else MBit.top)
+  else ⟨true, false⟩
+
+/-- `a - b`, with the carry out the 6502 way: set when there is no borrow. -/
+def sub (a b : MByte) : MByte × MBit := a.adc b.not ⟨true, false⟩
+
+def inc (a : MByte) : MByte := (a.adc (ofByte 0) ⟨true, false⟩).1
+
+def dec (a : MByte) : MByte := (a.adc (ofByte 0xFF) ⟨false, false⟩).1
+
 /-! ## Soundness -/
 
 theorem ofByte_has (b : UInt8) : (ofByte b).Has b := by simp [Has, ofByte]
@@ -187,6 +209,21 @@ theorem join_has_left {a b : MByte} {x : UInt8} (ha : a.Has x) : (a.join b).Has 
 theorem join_has_right {a b : MByte} {x : UInt8} (hb : b.Has x) : (a.join b).Has x := by
   simp only [Has, join] at *
   bv_decide
+
+theorem ofMask_has (v unk : UInt8) : (ofMask v unk).Has v := by simp [Has, ofMask]
+
+theorem setBit_has {a : MByte} {b : MBit} {x : UInt8} {k : Bool} (flag : UInt8)
+    (ha : a.Has x) (hb : b.Has k) :
+    (a.setBit flag b).Has ((x &&& ~~~flag) ||| (if k then flag else 0)) := by
+  simp only [Has, MBit.Has, setBit] at *
+  bv_decide
+
+theorem test_has {a : MByte} {x : UInt8} (flag : UInt8) (ha : a.Has x) :
+    (a.test flag).Has (x &&& flag != 0) := by
+  simp only [Has, MBit.Has, test, MBit.top, bne] at *
+  split
+  · split <;> bv_decide
+  · bv_decide
 
 /-- The example the whole design is for: a controller reading with Start (bit 3) known
 clear and everything else unknown keeps that knowledge when masked with $08, so the

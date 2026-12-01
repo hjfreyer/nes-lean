@@ -47,7 +47,7 @@ def hex2 (b : UInt8) : String :=
 
 /-- One line per instruction, in the format of `scripts/mesen_trace.lua`. -/
 def traceLine (s : Console) : String :=
-  s!"{s.cpu.cycleCount} {s.cpu.pc} {s.cpu.a} {s.cpu.x} {s.cpu.y} {s.cpu.sp} {s.cpu.ps} {s.ppu.scanline} {s.ppu.cycle} {s.ppu.frameCount}"
+  s!"{s.cpu.cycleCount} {s.cpu.pc} {s.cpu.a.val} {s.cpu.x.val} {s.cpu.y.val} {s.cpu.sp} {s.cpu.ps.val} {s.ppu.scanline} {s.ppu.cycle} {s.ppu.frameCount}"
 
 /-- Print the CPU and PPU position before each of the first `count` instructions. -/
 def trace (cart : Cartridge) (inputs : List Input) (skip count : Nat) : IO Unit := do
