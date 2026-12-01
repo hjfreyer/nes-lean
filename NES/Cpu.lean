@@ -24,28 +24,29 @@ namespace ControlManager
 
 /-- `NesController::ReadRam`: shift one button out. While the strobe is high the pad
 keeps reloading, so A is returned every time. After eight reads the pad returns 1s. -/
-def padRead (pad : Controller) : UInt8 × Controller :=
-  let pad := if pad.strobe then { pad with stateBuffer := pad.pressed } else pad
+def padRead (pressed : UInt8) (pad : Controller) : UInt8 × Controller :=
+  let pad := if pad.strobe then { pad with stateBuffer := pressed } else pad
   (pad.stateBuffer &&& 0x01, { pad with stateBuffer := (pad.stateBuffer >>> 1) ||| 0x80 })
 
 /-- `BaseControlDevice::StrobeProcessWrite`: the pad latches its buttons when the strobe
 falls. -/
-def padStrobe (value : UInt8) (pad : Controller) : Controller :=
+def padStrobe (value pressed : UInt8) (pad : Controller) : Controller :=
   let strobe := value &&& 0x01 == 0x01
-  if pad.strobe && !strobe then { pad with strobe := strobe, stateBuffer := pad.pressed }
+  if pad.strobe && !strobe then { pad with strobe := strobe, stateBuffer := pressed }
   else { pad with strobe := strobe }
 
 /-- `NesControlManager::ReadRam`: a CPU read of $4016 or $4017. The top three bits are
 not driven and keep the open bus value. -/
-def readRam (addr : UInt16) : M UInt8 :=
-  modifyGet fun s =>
+def readRam (addr : UInt16) : CM UInt8 := do
+  let held := (← get).held
+  liftHw <| modifyGet fun s =>
     let c := s.ctl
     let base := s.mem.openBus &&& 0xE0
     if addr == 0x4016 then
-      let (v, pad) := padRead c.pad1
+      let (v, pad) := padRead held.pad1 c.pad1
       (base ||| v, { s with ctl := { c with pad1 := pad, wasInputRead := true } })
     else
-      let (v, pad) := padRead c.pad2
+      let (v, pad) := padRead held.pad2 c.pad2
       (base ||| v, { s with ctl := { c with pad2 := pad, wasInputRead := true } })
 
 /-- `NesControlManager::WriteRam`: a CPU write to $4016. The OUT pins only change at the
@@ -55,12 +56,13 @@ def writeRam (addr : UInt16) (value : UInt8) : M Unit := do
   modCtl fun c => { c with writeAddr := addr, writeValue := value, writePending := if odd then 1 else 2 }
 
 /-- `NesControlManager::ProcessWrites`. -/
-def processWrites : M Unit :=
-  modCtl fun c =>
+def processWrites : CM Unit := do
+  let held := (← get).held
+  liftHw <| modCtl fun c =>
     if c.writePending > 0 then
       let c := { c with writePending := c.writePending - 1 }
       if c.writePending == 0 then
-        { c with pad1 := padStrobe c.writeValue c.pad1, pad2 := padStrobe c.writeValue c.pad2 }
+        { c with pad1 := padStrobe c.writeValue held.pad1 c.pad1, pad2 := padStrobe c.writeValue held.pad2 c.pad2 }
       else c
     else c
 
@@ -68,29 +70,50 @@ end ControlManager
 
 /-! ## The CPU bus -/
 
-/-- `NesMemoryManager::Read`: dispatch a read to whatever answers at `addr`, and latch the
-value on the open bus. A read of $4015 does not reach the external bus. -/
-def memRead (addr : UInt16) : M UInt8 := do
+/-- Latch a value on the open bus. -/
+def latchBus (value : UInt8) : M Unit := modMem fun m => { m with openBus := value }
+
+/-- `NesMemoryManager::Read` for everything but RAM and the controller ports: dispatch a
+read to whatever answers at `addr`, and latch the value on the open bus. A read of $4015
+does not reach the external bus. -/
+def memReadHw (addr : UInt16) : M UInt8 := do
   let value ←
-    if addr < 0x2000 then pure (← get).mem.internalRam[(addr &&& 0x07FF).toNat]!
-    else if addr < 0x4000 then Ppu.readRam addr
+    if addr < 0x4000 then Ppu.readRam addr
     else if addr == 0x4015 || (addr >= 0x4018 && addr <= 0x401A) then Apu.readRam addr
-    else if addr == 0x4016 || addr == 0x4017 then ControlManager.readRam addr
-    else if addr >= 0x4020 then pure ((fun (s : Console) => s.cart.readRam addr s.mem.openBus) (← get))
+    else if addr >= 0x4020 then pure ((fun (s : Hw) => s.cart.readRam addr s.mem.openBus) (← get))
     else getOpenBus
   if addr != 0x4015 then
-    modMem fun m => { m with openBus := value }
+    latchBus value
   return value
 
-/-- `NesMemoryManager::Write`. -/
-def memWrite (addr : UInt16) (value : UInt8) : M Unit := do
+/-- `NesMemoryManager::Read`: RAM and the controller ports are answered here, the rest by
+the hardware. -/
+def memRead (addr : UInt16) : CM UInt8 := do
   if addr < 0x2000 then
-    modMem fun m => { m with internalRam := m.internalRam.set! (addr &&& 0x07FF).toNat value }
-  else if addr < 0x4000 || addr == 0x4014 then Ppu.writeRam addr value
+    let value := (← get).ram[(addr &&& 0x07FF).toNat]!
+    liftHw (latchBus value)
+    return value
+  else if addr == 0x4016 || addr == 0x4017 then
+    let value ← ControlManager.readRam addr
+    liftHw (latchBus value)
+    return value
+  else liftHw (memReadHw addr)
+
+/-- `NesMemoryManager::Write` for everything but RAM. -/
+def memWriteHw (addr : UInt16) (value : UInt8) : M Unit := do
+  if addr < 0x4000 || addr == 0x4014 then Ppu.writeRam addr value
   else if addr < 0x4014 || addr == 0x4015 || addr == 0x4017 then Apu.writeRam addr value
   else if addr == 0x4016 then ControlManager.writeRam addr value
   else if addr >= 0x4020 then modCart fun c => c.writeRam addr value
-  modMem fun m => { m with openBus := value }
+  latchBus value
+
+/-- `NesMemoryManager::Write`. -/
+def memWrite (addr : UInt16) (value : UInt8) : CM Unit := do
+  if addr < 0x2000 then
+    modify fun s => match s with
+      | ⟨hw, ram, held⟩ => ⟨hw, ram.set! (addr &&& 0x07FF).toNat value, held⟩
+    liftHw (latchBus value)
+  else liftHw (memWriteHw addr value)
 
 namespace Cpu
 
@@ -100,20 +123,38 @@ def irqVector : UInt16 := 0xFFFE
 
 /-! ## Cycles -/
 
-/-- `StartCpuCycle`: the first half of a CPU cycle. On NTSC a cycle is 12 master clocks;
-a read samples the bus one master clock later than a write drives it. -/
-def startCpuCycle (forRead : Bool) : M Unit := do
+/-- If the PPU has just reached the point where the console samples the buttons, take
+what the person is holding. -/
+@[inline] def sampleHeld : CM Unit :=
+  modify fun s =>
+    if s.hw.ctl.pollCounter != s.held.polls then
+      match s with
+      | ⟨hw, ram, held⟩ =>
+        ⟨hw, ram, { held with
+          pad1 := held.next.pad1, pad2 := held.next.pad2
+          resetPressed := held.next.reset, powerPressed := held.next.power
+          polls := hw.ctl.pollCounter }⟩
+    else s
+
+/-- The hardware's part of `StartCpuCycle`. On NTSC a cycle is 12 master clocks; a read
+samples the bus one master clock later than a write drives it. -/
+def startCpuCycleHw (forRead : Bool) : M Unit := do
   modCpu fun c => { c with
     masterClock := c.masterClock + (if forRead then 5 else 7)
     cycleCount := c.cycleCount + 1 }
   Ppu.run ((fun (c : Cpu) => c.masterClock - c.ppuOffset.toUInt64) (← getCpu))
   -- `NesConsole::ProcessCpuClock`
   Apu.exec
+
+/-- `StartCpuCycle`: the first half of a CPU cycle. -/
+def startCpuCycle (forRead : Bool) : CM Unit := do
+  liftHw (startCpuCycleHw forRead)
+  sampleHeld
   if (← get).ctl.writePending > 0 then
     ControlManager.processWrites
 
-/-- `EndCpuCycle`: the second half of a CPU cycle, where the interrupt lines are sampled. -/
-def endCpuCycle (forRead : Bool) : M Unit := do
+/-- The hardware's part of `EndCpuCycle`. -/
+def endCpuCycleHw (forRead : Bool) : M Unit := do
   modCpu fun c => { c with masterClock := c.masterClock + (if forRead then 7 else 5) }
   Ppu.run ((fun (c : Cpu) => c.masterClock - c.ppuOffset.toUInt64) (← getCpu))
   modCpu fun c =>
@@ -126,9 +167,14 @@ def endCpuCycle (forRead : Bool) : M Unit := do
       prevRunIrq := c.runIrq
       runIrq := (c.irqFlag &&& c.irqMask) > 0 && c.ps &&& PSFlags.interrupt == 0 }
 
+/-- `EndCpuCycle`: the second half of a CPU cycle, where the interrupt lines are sampled. -/
+def endCpuCycle (forRead : Bool) : CM Unit := do
+  liftHw (endCpuCycleHw forRead)
+  sampleHeld
+
 /-- `ProcessDmaRead`: one DMA read. If the CPU was halted while reading $4000-$401F, the
 DMA also reads the CPU's internal registers ($4015-$4017), with their side effects. -/
-def processDmaRead (addr prevReadAddress : UInt16) (enableInternalRegReads : Bool) : M (UInt8 × UInt16) := do
+def processDmaRead (addr prevReadAddress : UInt16) (enableInternalRegReads : Bool) : CM (UInt8 × UInt16) := do
   if !enableInternalRegReads then
     let val ← if addr >= 0x4000 && addr <= 0x401F then getOpenBus else memRead addr
     return (val, addr)
@@ -157,7 +203,7 @@ def processDmaRead (addr prevReadAddress : UInt16) (enableInternalRegReads : Boo
 
 /-- The first lines of every DMA cycle: one more of the DMC's halt and alignment cycles
 is used up. -/
-def dmaProcessCycle : M Unit := do
+def dmaProcessCycle : CM Unit := do
   modCpu fun c =>
     if c.abortDmcDma then
       { c with dmcDmaRunning := false, abortDmcDma := false, needDummyRead := false, needHalt := false }
@@ -168,7 +214,7 @@ def dmaProcessCycle : M Unit := do
 
 /-- The `while` loop of `ProcessPendingDma`. -/
 def dmaLoop (readAddress : UInt16) (enableInternalRegReads skipDummyReads : Bool) :
-    Nat → UInt16 → UInt16 → UInt8 → UInt8 → M Unit
+    Nat → UInt16 → UInt16 → UInt8 → UInt8 → CM Unit
   | 0, _, _, _, _ => pure ()
   | fuel + 1, prevReadAddress, spriteDmaCounter, spriteReadAddr, readValue => do
     let c ← getCpu
@@ -214,12 +260,10 @@ def dmaLoop (readAddress : UInt16) (enableInternalRegReads skipDummyReads : Bool
           endCpuCycle true
           dmaLoop readAddress enableInternalRegReads skipDummyReads fuel prevReadAddress spriteDmaCounter spriteReadAddr readValue
 
-/-- `ProcessPendingDma`: before a read, run any DMA that has been requested. The CPU is
-halted on the read of `readAddress`, which is repeated on the idle cycles. -/
-def processPendingDma (readAddress : UInt16) : M Unit := do
+/-- `ProcessPendingDma` once a DMA has been asked for. The CPU is halted on the read of
+`readAddress`, which is repeated on the idle cycles. -/
+def runPendingDma (readAddress : UInt16) : CM Unit := do
   let c ← getCpu
-  if !c.needHalt then
-    return
   let enableInternalRegReads := readAddress &&& 0xFFE0 == 0x4000
   let isInputAddr := readAddress == 0x4016 || readAddress == 0x4017
   -- a DMC read of the same register hides the CPU's read from the pads
@@ -243,8 +287,13 @@ def processPendingDma (readAddress : UInt16) : M Unit := do
       return
   dmaLoop readAddress enableInternalRegReads skipDummyReads 2048 readAddress 0 0 0
 
+/-- `ProcessPendingDma`: before a read, run any DMA that has been requested. -/
+def processPendingDma (readAddress : UInt16) : CM Unit := do
+  if (← liftHw getCpu).needHalt then
+    runPendingDma readAddress
+
 /-- `NesCpu::MemoryRead`: one read cycle. -/
-def memoryRead (addr : UInt16) : M UInt8 := do
+def memoryRead (addr : UInt16) : CM UInt8 := do
   processPendingDma addr
   startCpuCycle true
   let value ← memRead addr
@@ -252,7 +301,7 @@ def memoryRead (addr : UInt16) : M UInt8 := do
   return value
 
 /-- `NesCpu::MemoryWrite`: one write cycle. -/
-def memoryWrite (addr : UInt16) (value : UInt8) : M Unit := do
+def memoryWrite (addr : UInt16) (value : UInt8) : CM Unit := do
   startCpuCycle false
   memWrite addr value
   endCpuCycle false
@@ -689,23 +738,23 @@ def pollNmi : M Bool := do
   return nmi
 
 /-- Run a program on the whole console: every bus access is a full CPU cycle. -/
-def _root_.NES.Prog.run {α} : Prog α → M α
+def _root_.NES.Prog.run {α} : Prog α → CM α
   | .done a => pure a
   | .getRegs k => do
-    let c ← getCpu
+    let c ← liftHw getCpu
     (k { a := c.a, x := c.x, y := c.y, sp := c.sp, pc := c.pc, ps := c.ps }).run
   | .setRegs r k => do
-    modCpu fun c => { c with a := r.a, x := r.x, y := r.y, sp := r.sp, pc := r.pc, ps := r.ps }
+    liftHw (modCpu fun c => { c with a := r.a, x := r.x, y := r.y, sp := r.sp, pc := r.pc, ps := r.ps })
     (k ()).run
   | .read addr k => do (k (← memoryRead addr)).run
   | .write addr v k => do memoryWrite addr v; (k ()).run
-  | .cycle k => do (k (← getCpu).cycleCount).run
-  | .takeNmi k => do (k (← pollNmi)).run
+  | .cycle k => do (k (← liftHw getCpu).cycleCount).run
+  | .takeNmi k => do (k (← liftHw pollNmi)).run
   | .quirk q k => do
     match q with
-    | .branch => modCpu fun c => if c.runIrq && !c.prevRunIrq then { c with runIrq := false } else c
-    | .afterBrk => modCpu fun c => { c with prevNeedNmi := false }
-    | .jam => modCpu fun c => { c with prevRunIrq := false, prevNeedNmi := false }
+    | .branch => liftHw (modCpu fun c => if c.runIrq && !c.prevRunIrq then { c with runIrq := false } else c)
+    | .afterBrk => liftHw (modCpu fun c => { c with prevNeedNmi := false })
+    | .jam => liftHw (modCpu fun c => { c with prevRunIrq := false, prevNeedNmi := false })
     (k ()).run
 
 /-- One instruction, as a program. -/
@@ -715,16 +764,25 @@ def instr : Prog Unit := do
   let operand ← fetchOperand mode
   execOp opTable[opCode.toNat]! mode operand
 
-/-- `NesCpu::Exec`: one instruction, followed by the interrupt sequence if one is due. -/
-def exec : M Unit := do
-  instr.run
+/-- Is an interrupt sequence due after the instruction that has just run? -/
+def interruptDue : M Bool := do
   let c ← getCpu
-  if c.prevRunIrq || c.prevNeedNmi then
+  return c.prevRunIrq || c.prevNeedNmi
+
+/-- `NesCpu::Exec`: one instruction, followed by the interrupt sequence if one is due. -/
+def exec : CM Unit := do
+  instr.run
+  if (← liftHw interruptDue) then
     irq.run
+
+/-- `n` instructions in a row. -/
+def execs : Nat → CM Unit
+  | 0 => pure ()
+  | n + 1 => do exec; execs n
 
 /-- `NesCpu::Reset`. Mesen reads the reset vector directly and then lets eight cycles
 pass with the PPU and APU running. -/
-def reset (softReset : Bool) (ppuOffset cpuOffset : UInt8) : M Unit := do
+def reset (softReset : Bool) (ppuOffset cpuOffset : UInt8) : CM Unit := do
   modCpu fun c => { c with
     nmiFlag := false
     irqFlag := 0
@@ -744,7 +802,7 @@ def reset (softReset : Bool) (ppuOffset cpuOffset : UInt8) : M Unit := do
       cycleCount := 0xFFFFFFFFFFFFFFFF
       masterClock := 12 + cpuOffset.toUInt64
       ppuOffset := ppuOffset }
-  repeatM 8 do
+  for _ in [0:8] do
     startCpuCycle true
     endCpuCycle true
 

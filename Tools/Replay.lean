@@ -58,12 +58,12 @@ def trace (cart : Cartridge) (inputs : List Input) (skip count : Nat) : IO Unit 
   while n < count do
     let polls := s.ctl.pollCounter
     let frame := s.ppu.frameCount
-    s := { s with ctl := { s.ctl with next := rest.headD {} } }
+    s := { s with held := { s.held with next := rest.headD {} } }
     while s.ppu.frameCount == frame && n < count do
       out.putStrLn (traceLine s)
       s := (Cpu.exec s).2
       n := n + 1
-    s := (Apu.endFrame s).2
+    s := (liftHw Apu.endFrame s).2
     if s.ctl.pollCounter != polls then rest := rest.tail
 
 /-- Replay the movie up to frame `start - 1`, then run `count` frames in which the buttons of
@@ -87,7 +87,7 @@ def partialFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat
     | some q =>
       p := q
       let unk := (List.range 0x800).filter fun i => p.m.ram[i]! != 0
-      IO.println s!"frame +{f}: level {p.c.mem.internalRam[0x75F]!}/{p.c.mem.internalRam[0x75C]!} unknown ram {unk} regs {p.m.a} {p.m.x} {p.m.y} {p.m.ps} {p.m.bus}, {(← IO.monoMsNow) - t0} ms"
+      IO.println s!"frame +{f}: level {p.c.ram[0x75F]!}/{p.c.ram[0x75C]!} unknown ram {unk} regs {p.m.a} {p.m.x} {p.m.y} {p.m.ps} {p.m.bus}, {(← IO.monoMsNow) - t0} ms"
       (← IO.getStdout).flush
   return 0
 
@@ -129,7 +129,7 @@ def main (args : List String) : IO UInt32 := do
       let (r, s') := Console.advance cart pw (if rest.isEmpty then [{}] else rest) s
       s := s'
       rest := r
-      let ram := s.mem.internalRam
+      let ram := s.ram
       let mut line := s!"RAM {f} "
       for b in ram.data do
         line := line ++ hex2 b

@@ -27,25 +27,30 @@ channel is idle, the PPU's NMI output is off, and neither a DMA nor an interrupt
 way. -/
 abbrev Sees (r : ByteArray) (k : Cartridge) (g : Regs) :
     Assertion (.arg Console .pure) :=
-  fun s => ⌜s.mem.internalRam = r ∧ s.cart = k ∧ s.cpu.core = g ∧ s.cpu.noDma ∧ s.apu.dmc.bytesRemaining = 0 ∧
+  fun s => ⌜s.ram = r ∧ s.hw.cart = k ∧ s.hw.cpu.core = g ∧ s.hw.cpu.noDma ∧ s.hw.apu.dmc.bytesRemaining = 0 ∧
+    s.hw.ppu.control.nmiOnVerticalBlank = false⌝
+
+/-- The hardware's share of `Sees`. -/
+abbrev HwSees (k : Cartridge) (g : Regs) : Assertion (.arg Hw .pure) :=
+  fun s => ⌜s.cart = k ∧ s.cpu.core = g ∧ s.cpu.noDma ∧ s.apu.dmc.bytesRemaining = 0 ∧
     s.ppu.control.nmiOnVerticalBlank = false⌝
 
-theorem repeatM_spec (n : Nat) (f : M Unit) (I : Assertion (.arg Console .pure))
+theorem repeatM_spec (n : Nat) (f : M Unit) (I : Assertion (.arg Hw .pure))
     (h : ⦃I⦄ f ⦃⇓ _ => I⦄) : ⦃I⦄ NES.repeatM n f ⦃⇓ _ => I⦄ := by
   induction n with
   | zero => unfold NES.repeatM; mvcgen
   | succ n ih => unfold NES.repeatM; mvcgen [h, ih]
 
-theorem modCpu_sees (r k g) (f : Cpu → Cpu) (h : ∀ c, c.noDma → c.core = g → (f c).core = c.core ∧ (f c).noDma) :
-    ⦃Sees r k g⦄ modCpu f ⦃⇓ _ => Sees r k g⦄ := by
+theorem modCpu_sees (k g) (f : Cpu → Cpu) (h : ∀ c, c.noDma → c.core = g → (f c).core = c.core ∧ (f c).noDma) :
+    ⦃HwSees k g⦄ modCpu f ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [modCpu]
   all_goals (simp_all +zetaDelta)
 
-theorem Cpu.clearNmiFlag_sees (r k g) : ⦃Sees r k g⦄ Cpu.clearNmiFlag ⦃⇓ _ => Sees r k g⦄ := by
-  unfold Cpu.clearNmiFlag; exact modCpu_sees r k g _ (fun _ h _ => ⟨rfl, by simp_all [Cpu.noDma]⟩)
+theorem Cpu.clearNmiFlag_sees (k g) : ⦃HwSees k g⦄ Cpu.clearNmiFlag ⦃⇓ _ => HwSees k g⦄ := by
+  unfold Cpu.clearNmiFlag; exact modCpu_sees k g _ (fun _ h _ => ⟨rfl, by simp_all [Cpu.noDma]⟩)
 
 /-- The NMI line is never raised while the PPU's NMI output is off. -/
-theorem Cpu.setNmiFlag_never (Q : PostCond Unit (.arg Console .pure)) : ⦃⌜False⌝⦄ Cpu.setNmiFlag ⦃Q⦄ := by
+theorem Cpu.setNmiFlag_never (Q : PostCond Unit (.arg Hw .pure)) : ⦃⌜False⌝⦄ Cpu.setNmiFlag ⦃Q⦄ := by
   mvcgen [Cpu.setNmiFlag, modCpu]
 
 /-! ## The PPU -/
@@ -84,36 +89,36 @@ macro "sees_side" : tactic =>
     | (intro p; simp (config := {maxSteps := 4000000}) [apply_ite Ppu.control]; done)
     | (intros; simp_all (config := {maxSteps := 4000000}) [apply_ite Ppu.control, Cpu.noDma]; done))
 
-theorem Ppu.updateInputState_sees (r k g) : ⦃Sees r k g⦄ Ppu.updateInputState ⦃⇓ _ => Sees r k g⦄ := by
+theorem Ppu.updateInputState_sees (k g) : ⦃HwSees k g⦄ Ppu.updateInputState ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [Ppu.updateInputState, modCtl]
   all_goals (simp_all +zetaDelta)
 
-theorem modPpu_sees (r k g) (f : Ppu → Ppu) (h : ∀ p, (f p).control = p.control) :
-    ⦃Sees r k g⦄ modPpu f ⦃⇓ _ => Sees r k g⦄ := by
+theorem modPpu_sees (k g) (f : Ppu → Ppu) (h : ∀ p, (f p).control = p.control) :
+    ⦃HwSees k g⦄ modPpu f ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [modPpu]
   all_goals (simp_all +zetaDelta)
 
-theorem modCtl_sees (r k g) (f : ControlManager → ControlManager) : ⦃Sees r k g⦄ modCtl f ⦃⇓ _ => Sees r k g⦄ := by
+theorem modCtl_sees (k g) (f : ControlManager → ControlManager) : ⦃HwSees k g⦄ modCtl f ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [modCtl]
   all_goals (simp_all +zetaDelta)
 
-theorem Ppu.firstCycle_sees (r k g) : ⦃Sees r k g⦄ Ppu.processScanlineFirstCycle ⦃⇓ _ => Sees r k g⦄ := by
+theorem Ppu.firstCycle_sees (k g) : ⦃HwSees k g⦄ Ppu.processScanlineFirstCycle ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [Ppu.processScanlineFirstCycle, modPpu_sees, modCtl_sees, getPpu, getCfg, Ppu.updateInputState_sees]
   sees_side
 
-theorem Ppu.exec_sees (r k g) : ⦃Sees r k g⦄ Ppu.exec ⦃⇓ _ => Sees r k g⦄ := by
+theorem Ppu.exec_sees (k g) : ⦃HwSees k g⦄ Ppu.exec ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [Ppu.exec, modPpu_sees, getPpu, getCfg, Cpu.clearNmiFlag_sees, Cpu.setNmiFlag_never, Ppu.firstCycle_sees]
   sees_side
 
-theorem Ppu.dot_sees (r k g) :
-    ⦃Sees r k g⦄ (do Ppu.exec; modPpu fun p => { p with masterClock := p.masterClock + 4 } : M Unit) ⦃⇓ _ => Sees r k g⦄ := by
+theorem Ppu.dot_sees (k g) :
+    ⦃HwSees k g⦄ (do Ppu.exec; modPpu fun p => { p with masterClock := p.masterClock + 4 } : M Unit) ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [Ppu.exec_sees, modPpu]
   sees_side
 
 /-- Catching the PPU up with the CPU changes neither memory nor the registers. -/
-theorem Ppu.run_sees (r k g) (t : UInt64) : ⦃Sees r k g⦄ Ppu.run t ⦃⇓ _ => Sees r k g⦄ := by
+theorem Ppu.run_sees (k g) (t : UInt64) : ⦃HwSees k g⦄ Ppu.run t ⦃⇓ _ => HwSees k g⦄ := by
   unfold Ppu.run
-  have h := fun n => repeatM_spec n _ (Sees r k g) (Ppu.dot_sees r k g)
+  have h := fun n => repeatM_spec n _ (HwSees k g) (Ppu.dot_sees k g)
   mvcgen [getPpu, h]
 
 /-! ## The audio chip -/
@@ -139,53 +144,53 @@ theorem dmcRunLoop_idle_snd (t : UInt32) (fuel : Nat) (d : DeltaModulationChanne
   unfold Apu.frameCounterTick; split <;> rfl
 
 /-- The CPU is never asked for a sample while the sample channel is idle. -/
-theorem Cpu.startDmcTransfer_never (Q : PostCond Unit (.arg Console .pure)) :
+theorem Cpu.startDmcTransfer_never (Q : PostCond Unit (.arg Hw .pure)) :
     ⦃⌜False⌝⦄ Cpu.startDmcTransfer ⦃Q⦄ := by
   mvcgen [Cpu.startDmcTransfer, modCpu]
 
-theorem modApu_sees (r k g) (f : Apu → Apu) (h : ∀ a, a.dmc.bytesRemaining = 0 → (f a).dmc.bytesRemaining = 0) :
-    ⦃Sees r k g⦄ modApu f ⦃⇓ _ => Sees r k g⦄ := by
+theorem modApu_sees (k g) (f : Apu → Apu) (h : ∀ a, a.dmc.bytesRemaining = 0 → (f a).dmc.bytesRemaining = 0) :
+    ⦃HwSees k g⦄ modApu f ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [modApu]
   all_goals (simp_all +zetaDelta)
 
-theorem Cpu.stopDmcTransfer_sees (r k g) : ⦃Sees r k g⦄ Cpu.stopDmcTransfer ⦃⇓ _ => Sees r k g⦄ := by
-  unfold Cpu.stopDmcTransfer; exact modCpu_sees r k g _ (fun c h _ => by unfold Cpu.noDma at h; simp_all [Cpu.noDma, Cpu.core])
+theorem Cpu.stopDmcTransfer_sees (k g) : ⦃HwSees k g⦄ Cpu.stopDmcTransfer ⦃⇓ _ => HwSees k g⦄ := by
+  unfold Cpu.stopDmcTransfer; exact modCpu_sees k g _ (fun c h _ => by unfold Cpu.noDma at h; simp_all [Cpu.noDma, Cpu.core])
 
-theorem Cpu.setIrqSource_sees (r k g) (src : UInt8) : ⦃Sees r k g⦄ Cpu.setIrqSource src ⦃⇓ _ => Sees r k g⦄ := by
-  unfold Cpu.setIrqSource; exact modCpu_sees r k g _ (fun _ h _ => ⟨rfl, h⟩)
+theorem Cpu.setIrqSource_sees (k g) (src : UInt8) : ⦃HwSees k g⦄ Cpu.setIrqSource src ⦃⇓ _ => HwSees k g⦄ := by
+  unfold Cpu.setIrqSource; exact modCpu_sees k g _ (fun _ h _ => ⟨rfl, h⟩)
 
-theorem DeltaModulationChannel.startDmcTransfer_sees (r k g) :
-    ⦃Sees r k g⦄ DeltaModulationChannel.startDmcTransfer ⦃⇓ _ => Sees r k g⦄ := by
+theorem DeltaModulationChannel.startDmcTransfer_sees (k g) :
+    ⦃HwSees k g⦄ DeltaModulationChannel.startDmcTransfer ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [DeltaModulationChannel.startDmcTransfer, getApu, Cpu.startDmcTransfer_never]
   all_goals (simp_all +zetaDelta)
 
-theorem DeltaModulationChannel.run_sees (r k g) (t : UInt32) :
-    ⦃Sees r k g⦄ DeltaModulationChannel.run t ⦃⇓ _ => Sees r k g⦄ := by
+theorem DeltaModulationChannel.run_sees (k g) (t : UInt32) :
+    ⦃HwSees k g⦄ DeltaModulationChannel.run t ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [DeltaModulationChannel.run, Cpu.startDmcTransfer_never]
   all_goals (simp_all +zetaDelta [dmcRunLoop_idle_fst, dmcRunLoop_idle_snd])
 
-theorem DeltaModulationChannel.processClock_sees (r k g) :
-    ⦃Sees r k g⦄ DeltaModulationChannel.processClock ⦃⇓ _ => Sees r k g⦄ := by
+theorem DeltaModulationChannel.processClock_sees (k g) :
+    ⦃HwSees k g⦄ DeltaModulationChannel.processClock ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [DeltaModulationChannel.processClock, getApu, modApu_sees, Cpu.stopDmcTransfer_sees,
     DeltaModulationChannel.startDmcTransfer_sees]
   all_goals simp_all
 
-theorem Apu.modFc_sees (r k g) (f : ApuFrameCounter → ApuFrameCounter) :
-    ⦃Sees r k g⦄ Apu.modFc f ⦃⇓ _ => Sees r k g⦄ := by
-  unfold Apu.modFc; exact modApu_sees r k g _ (fun _ h => h)
+theorem Apu.modFc_sees (k g) (f : ApuFrameCounter → ApuFrameCounter) :
+    ⦃HwSees k g⦄ Apu.modFc f ⦃⇓ _ => HwSees k g⦄ := by
+  unfold Apu.modFc; exact modApu_sees k g _ (fun _ h => h)
 
-theorem Apu.tick_sees (r k g) (t : ApuFrameCounter.FrameType) :
-    ⦃Sees r k g⦄ modApu (Apu.frameCounterTick t) ⦃⇓ _ => Sees r k g⦄ :=
-  modApu_sees r k g _ (fun _ h => by simpa using h)
+theorem Apu.tick_sees (k g) (t : ApuFrameCounter.FrameType) :
+    ⦃HwSees k g⦄ modApu (Apu.frameCounterTick t) ⦃⇓ _ => HwSees k g⦄ :=
+  modApu_sees k g _ (fun _ h => by simpa using h)
 
 set_option maxHeartbeats 1000000 in
-theorem Apu.frameCounterRun_sees (r k g) (n : Int32) :
-    ⦃Sees r k g⦄ Apu.frameCounterRun n ⦃⇓ _ => Sees r k g⦄ := by
+theorem Apu.frameCounterRun_sees (k g) (n : Int32) :
+    ⦃HwSees k g⦄ Apu.frameCounterRun n ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [Apu.frameCounterRun, getApu, Apu.modFc_sees, Apu.tick_sees, Cpu.setIrqSource_sees]
   all_goals simp_all
 
-theorem Apu.runLoop_sees (r k g) (fuel : Nat) (n : Int32) :
-    ⦃Sees r k g⦄ Apu.runLoop fuel n ⦃⇓ _ => Sees r k g⦄ := by
+theorem Apu.runLoop_sees (k g) (fuel : Nat) (n : Int32) :
+    ⦃HwSees k g⦄ Apu.runLoop fuel n ⦃⇓ _ => HwSees k g⦄ := by
   induction fuel generalizing n with
   | zero => unfold Apu.runLoop; mvcgen
   | succ fuel ih =>
@@ -193,19 +198,19 @@ theorem Apu.runLoop_sees (r k g) (fuel : Nat) (n : Int32) :
     mvcgen [Apu.frameCounterRun_sees, modApu_sees, getApu, DeltaModulationChannel.run_sees, ih]
     all_goals simp_all
 
-theorem Apu.run_sees (r k g) : ⦃Sees r k g⦄ Apu.run ⦃⇓ _ => Sees r k g⦄ := by
+theorem Apu.run_sees (k g) : ⦃HwSees k g⦄ Apu.run ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [Apu.run, getApu, Apu.runLoop_sees]
 
-theorem Apu.checkNeedToRun_sees (r k g) : ⦃Sees r k g⦄ Apu.checkNeedToRun ⦃⇓ _ => Sees r k g⦄ := by
+theorem Apu.checkNeedToRun_sees (k g) : ⦃HwSees k g⦄ Apu.checkNeedToRun ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [Apu.checkNeedToRun, getApu, modApu_sees, DeltaModulationChannel.processClock_sees]
   all_goals simp_all
 
-theorem Apu.endFrame_sees (r k g) : ⦃Sees r k g⦄ Apu.endFrame ⦃⇓ _ => Sees r k g⦄ := by
+theorem Apu.endFrame_sees (k g) : ⦃HwSees k g⦄ Apu.endFrame ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [Apu.endFrame, modApu_sees, DeltaModulationChannel.processClock_sees, Apu.run_sees]
   all_goals simp_all
 
 /-- One audio cycle changes neither memory nor the registers. -/
-theorem Apu.exec_sees (r k g) : ⦃Sees r k g⦄ Apu.exec ⦃⇓ _ => Sees r k g⦄ := by
+theorem Apu.exec_sees (k g) : ⦃HwSees k g⦄ Apu.exec ⦃⇓ _ => HwSees k g⦄ := by
   mvcgen [Apu.exec, getApu, modApu_sees, Apu.endFrame_sees, Apu.checkNeedToRun_sees, Apu.run_sees]
   all_goals simp_all
 

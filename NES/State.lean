@@ -93,11 +93,10 @@ structure Cpu where
   needNmi : Bool := false
   deriving Inhabited, DecidableEq
 
-/-- `NesMemoryManager`: the 2 KB of console RAM and the open bus latch.
-Mesen also stores an "internal" open bus value but never reads it back
+/-- `NesMemoryManager`: the open bus latch. The 2 KB of console RAM is kept apart, in
+`Console.ram`. Mesen also stores an "internal" open bus value but never reads it back
 (`GetInternalOpenBus` returns the external one), so it is not kept. -/
 structure MemoryManager where
-  internalRam : ByteArray := ByteArray.mk (Array.replicate 0x800 0)
   openBus : UInt8 := 0
   deriving Inhabited, DecidableEq
 
@@ -330,13 +329,12 @@ structure Apu where
   frameCounter : ApuFrameCounter := {}
   deriving Inhabited, DecidableEq
 
-/-- A standard controller (`NesController`). `pressed` and `stateBuffer` hold the buttons
-in the order the pad shifts them out: A, B, Select, Start, Up, Down, Left, Right from
-bit 0. -/
+/-- A standard controller (`NesController`). `stateBuffer` holds the buttons in the order
+the pad shifts them out: A, B, Select, Start, Up, Down, Left, Right from bit 0. The
+buttons the pad is seeing right now are kept apart, in `Console.held`. -/
 structure Controller where
   strobe : Bool := false
   stateBuffer : UInt8 := 0
-  pressed : UInt8 := 0
   deriving Inhabited, DecidableEq
 
 /-- Everything a person can do to the console during one frame. -/
@@ -347,18 +345,15 @@ structure Input where
   power : Bool := false
   deriving Inhabited, Repr, DecidableEq
 
-/-- `NesControlManager` with its two pads, plus the reset and power buttons
-(`SystemActionManager`). `next` is what the person is holding; the console samples it
-when the PPU reaches scanline 241, as Mesen does. -/
+/-- `NesControlManager` with its two pads. `pollCounter` counts the times the console has
+sampled what the person is holding: it does so when the PPU reaches scanline 241, as
+Mesen does. -/
 structure ControlManager where
   writeAddr : UInt16 := 0
   writeValue : UInt8 := 0
   writePending : UInt8 := 0
   pad1 : Controller := {}
   pad2 : Controller := {}
-  next : Input := {}
-  resetPressed : Bool := false
-  powerPressed : Bool := false
   pollCounter : UInt32 := 0
   lagCounter : UInt32 := 0
   wasInputRead : Bool := false
@@ -385,8 +380,10 @@ structure PowerOn where
   cpuOffset : UInt8 := 0
   deriving Inhabited, DecidableEq
 
-/-- The whole console (`NesConsole`). -/
-structure Console where
+/-- The console's hardware: everything except the 2 KB of RAM and the buttons being held.
+The PPU, the APU and the cartridge are written against this state alone, so by their
+types they cannot depend on RAM or on the buttons. -/
+structure Hw where
   cfg : Config := {}
   cpu : Cpu := {}
   ppu : Ppu := {}
@@ -396,8 +393,50 @@ structure Console where
   ctl : ControlManager := {}
   deriving Inhabited, DecidableEq
 
-/-- The port is written as state-passing code so that it reads like the C++. -/
-abbrev M := StateM Console
+/-- The buttons. `next` is what the person is holding. `pad1`, `pad2`, `resetPressed` and
+`powerPressed` are what the console saw when it last sampled them (`pressed` in Mesen's
+controllers, and its `SystemActionManager`); `polls` is `pollCounter` at that moment. -/
+structure Held where
+  next : Input := {}
+  pad1 : UInt8 := 0
+  pad2 : UInt8 := 0
+  resetPressed : Bool := false
+  powerPressed : Bool := false
+  polls : UInt32 := 0
+  deriving Inhabited, DecidableEq
+
+/-- The whole console (`NesConsole`). -/
+structure Console where
+  hw : Hw
+  ram : ByteArray := zeroBytes 0x800
+  held : Held := {}
+  deriving Inhabited, DecidableEq
+
+namespace Console
+@[inline] abbrev cfg (s : Console) : Config := s.hw.cfg
+@[inline] abbrev cpu (s : Console) : Cpu := s.hw.cpu
+@[inline] abbrev ppu (s : Console) : Ppu := s.hw.ppu
+@[inline] abbrev mem (s : Console) : MemoryManager := s.hw.mem
+@[inline] abbrev apu (s : Console) : Apu := s.hw.apu
+@[inline] abbrev cart (s : Console) : Cartridge := s.hw.cart
+@[inline] abbrev ctl (s : Console) : ControlManager := s.hw.ctl
+end Console
+
+/-- The port is written as state-passing code so that it reads like the C++. `M` is for
+code that only needs the hardware, `CM` for code that also touches RAM or the buttons. -/
+abbrev M := StateM Hw
+abbrev CM := StateM Console
+
+/-- Run hardware code on the console. RAM and the buttons are neither read nor changed. -/
+@[inline] def liftHw {α} (f : M α) : CM α := fun s =>
+  match s with
+  | ⟨hw, ram, held⟩ => let (a, hw) := f hw; (a, ⟨hw, ram, held⟩)
+
+instance : MonadLift M CM := ⟨liftHw⟩
+
+theorem liftHw_apply {α} (f : M α) (s : Console) :
+    liftHw f s = ((f s.hw).1, { s with hw := (f s.hw).2 }) := by
+  cases s; rfl
 
 @[inline] def b2u8 (b : Bool) : UInt8 := if b then 1 else 0
 
@@ -421,6 +460,7 @@ def repeatM (n : Nat) (f : M Unit) : M Unit :=
 @[inline] def getPpu : M Ppu := return (← get).ppu
 @[inline] def getApu : M Apu := return (← get).apu
 @[inline] def getCfg : M Config := return (← get).cfg
+@[inline] def getCtl : M ControlManager := return (← get).ctl
 
 /-- `NesMemoryManager::GetOpenBus`. -/
 @[inline] def getOpenBus : M UInt8 := return (← get).mem.openBus

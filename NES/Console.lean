@@ -16,20 +16,24 @@ namespace NES
 
 namespace Console
 
+/-- The person now holds `inp`. -/
+def setNext (inp : Input) : CM Unit :=
+  modify fun s => match s with
+    | ⟨hw, ram, held⟩ => ⟨hw, ram, { held with next := inp }⟩
+
 /-- Sample `inp` now (`BaseControlManager::UpdateInputState`). -/
-def pollInput (inp : Input) : M Unit := do
-  modCtl fun c => { c with next := inp }
+def pollInput (inp : Input) : CM Unit := do
+  setNext inp
   Ppu.updateInputState
+  Cpu.sampleHeld
 
 /-- Switch the console on (`NesConsole::LoadRom`), and sample `inp` as Mesen does before
 the first frame. `cart` must have been built with the same `pw`. -/
 def powerOn (cart : Cartridge) (pw : PowerOn := {}) (cfg : Config := {}) (inp : Input := {}) : Console :=
   let s : Console := {
-    cfg := cfg
-    cart := cart
-    ppu := Ppu.powerOn pw
-    mem := { internalRam := pw.internalRam } }
-  let run : M Unit := do
+    hw := { cfg := cfg, cart := cart, ppu := Ppu.powerOn pw }
+    ram := pw.internalRam }
+  let run : CM Unit := do
     Ppu.reset false
     Apu.reset false
     Cpu.reset false pw.ppuOffset pw.cpuOffset
@@ -39,7 +43,7 @@ def powerOn (cart : Cartridge) (pw : PowerOn := {}) (cfg : Config := {}) (inp : 
 /-- Press the reset button (`NesConsole::Reset`), and sample `inp` as Mesen does right
 after. The cartridge, the RAM and the pads keep their state. -/
 def softReset (inp : Input := {}) (ppuOffset : UInt8 := 1) (cpuOffset : UInt8 := 0) (s : Console) : Console :=
-  let run : M Unit := do
+  let run : CM Unit := do
     Ppu.reset true
     Apu.reset true
     Cpu.reset true ppuOffset cpuOffset
@@ -49,7 +53,7 @@ def softReset (inp : Input := {}) (ppuOffset : UInt8 := 1) (cpuOffset : UInt8 :=
 
 /-- Run instructions until the PPU's frame counter moves. No frame is longer than 29,781
 CPU cycles and no instruction is shorter than one cycle, so the fuel never runs out. -/
-def frameLoop (frame : UInt32) : Nat → M Unit
+def frameLoop (frame : UInt32) : Nat → CM Unit
   | 0 => pure ()
   | fuel + 1 => do
     if (← getPpu).frameCount == frame then
@@ -59,8 +63,8 @@ def frameLoop (frame : UInt32) : Nat → M Unit
 /-- `NesConsole::RunFrame`: run to the end of the current picture. `inp` is what the
 person holds during this frame; it is sampled at scanline 241. -/
 def runFrame (inp : Input) (s : Console) : Console :=
-  let run : M Unit := do
-    modCtl fun c => { c with next := inp }
+  let run : CM Unit := do
+    setNext inp
     frameLoop (← getPpu).frameCount 40000
     Apu.endFrame
   (run s).2
@@ -73,9 +77,9 @@ def advance (fresh : Cartridge) (pw : PowerOn) (inputs : List Input) (s : Consol
   let polls := s.ctl.pollCounter
   let s := runFrame inputs.head! s
   let inputs := if s.ctl.pollCounter != polls then inputs.tail else inputs
-  if s.ctl.resetPressed then
+  if s.held.resetPressed then
     (inputs.tail, softReset { inputs.head! with reset := false, power := false } 1 0 s)
-  else if s.ctl.powerPressed then
+  else if s.held.powerPressed then
     (inputs.tail, powerOn fresh pw s.cfg { inputs.head! with reset := false, power := false })
   else (inputs, s)
 

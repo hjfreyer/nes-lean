@@ -479,15 +479,11 @@ def updateState (cfg : Config) (p : Ppu) : Ppu := Id.run do
     p := updateVideoRamAddr { p with needVideoRamIncrement := false }
   return p
 
-/-- `BaseControlManager::UpdateInputState`: sample what the person is holding. Both pads
-see it the next time the game strobes them. -/
+/-- `BaseControlManager::UpdateInputState`: the moment the console samples what the person
+is holding. The PPU only counts it; the buttons themselves are copied by `Cpu.sampleHeld`
+before anything can look at them. -/
 def updateInputState : M Unit :=
-  modCtl fun c => { c with
-    pad1 := { c.pad1 with pressed := c.next.pad1 }
-    pad2 := { c.pad2 with pressed := c.next.pad2 }
-    resetPressed := c.next.reset
-    powerPressed := c.next.power
-    pollCounter := c.pollCounter + 1 }
+  modCtl fun c => { c with pollCounter := c.pollCounter + 1 }
 
 /-- `ProcessScanlineFirstCycle`: dot 0 of each scanline. -/
 def processScanlineFirstCycle : M Unit := do

@@ -53,7 +53,7 @@ def runF {α} (padsUnknown busUnknown : Bool) : Prog α → Console → ByteArra
   | .getRegs k, c, m =>
     (k { a := c.cpu.a, x := c.cpu.x, y := c.cpu.y, sp := c.cpu.sp, pc := c.cpu.pc, ps := c.cpu.ps }).runF padsUnknown busUnknown c m
   | .setRegs r k, c, m =>
-    (k ()).runF padsUnknown busUnknown { c with cpu := { c.cpu with a := r.a, x := r.x, y := r.y, sp := r.sp, pc := r.pc, ps := r.ps } } m
+    (k ()).runF padsUnknown busUnknown { c with hw := { c.hw with cpu := { c.cpu with a := r.a, x := r.x, y := r.y, sp := r.sp, pc := r.pc, ps := r.ps } } } m
   | .read addr k, c, m =>
     -- an OAM DMA copies a page of RAM to the PPU behind the program's back
     let dmaPage := c.cpu.spriteDmaOffset.toNat * 0x100
@@ -70,19 +70,19 @@ def runF {α} (padsUnknown busUnknown : Bool) : Prog α → Console → ByteArra
       let m := m.set! i 0
       (subsets unk).flatMap fun u =>
         let v := (v &&& ~~~unk) ||| u
-        (k v).runF padsUnknown false { c with mem := { c.mem with internalRam := c.mem.internalRam.set! i v, openBus := v } } m
+        (k v).runF padsUnknown false { c with ram := c.ram.set! i v, hw := { c.hw with mem := { openBus := v } } } m
     else (k v).runF padsUnknown false c m
   | .write addr v k, c, m =>
     if padsUnknown && addr == 0x4016 then [] else
     let c := (Cpu.memoryWrite addr v c).2
     (k ()).runF padsUnknown false c (if addr < 0x2000 then m.set! (addr &&& 0x07FF).toNat 0 else m)
   | .cycle k, c, m => (k c.cpu.cycleCount).runF padsUnknown busUnknown c m
-  | .takeNmi k, c, m => let (b, c) := Cpu.pollNmi c; (k b).runF padsUnknown busUnknown c m
+  | .takeNmi k, c, m => let (b, c) := liftHw Cpu.pollNmi c; (k b).runF padsUnknown busUnknown c m
   | .quirk q k, c, m =>
     let c := match q with
-      | .branch => { c with cpu := if c.cpu.runIrq && !c.cpu.prevRunIrq then { c.cpu with runIrq := false } else c.cpu }
-      | .afterBrk => { c with cpu := { c.cpu with prevNeedNmi := false } }
-      | .jam => { c with cpu := { c.cpu with prevRunIrq := false, prevNeedNmi := false } }
+      | .branch => { c with hw := { c.hw with cpu := if c.cpu.runIrq && !c.cpu.prevRunIrq then { c.cpu with runIrq := false } else c.cpu } }
+      | .afterBrk => { c with hw := { c.hw with cpu := { c.cpu with prevNeedNmi := false } } }
+      | .jam => { c with hw := { c.hw with cpu := { c.cpu with prevRunIrq := false, prevNeedNmi := false } } }
     (k ()).runF padsUnknown busUnknown c m
 
 end Prog
@@ -91,14 +91,13 @@ namespace Partial
 
 /-- Forget which buttons are held. -/
 def blankPads (c : Console) : Console :=
-  { c with ctl := { c.ctl with next := {}, pad1 := { c.ctl.pad1 with pressed := 0 }, pad2 := { c.ctl.pad2 with pressed := 0 } } }
+  { c with held := { c.held with next := {}, pad1 := 0, pad2 := 0 } }
 
 /-- The console with RAM and the registers blanked: what all fillings-in must share. -/
 def frame (c : Console) : Console :=
-  { c with
-    cpu := { c.cpu with a := 0, x := 0, y := 0, ps := 0 }
-    mem := { c.mem with internalRam := ByteArray.empty, openBus := 0 }
-    ctl := { c.ctl with next := {}, pad1 := { c.ctl.pad1 with pressed := 0 }, pad2 := { c.ctl.pad2 with pressed := 0 } } }
+  { hw := { c.hw with cpu := { c.cpu with a := 0, x := 0, y := 0, ps := 0 }, mem := { openBus := 0 } }
+    ram := ByteArray.empty
+    held := { c.held with next := {}, pad1 := 0, pad2 := 0 } }
 
 /-- Fold the bytes of two RAMs: bits that differ become unknown. -/
 def joinRam (r1 m1 r2 m2 : ByteArray) : ByteArray × ByteArray := Id.run do
@@ -119,7 +118,7 @@ def join (p q : Partial) : Option Partial :=
     let j (v1 u1 v2 u2 : UInt8) : UInt8 × UInt8 :=
       let u := u1 ||| u2 ||| (v1 ^^^ v2)
       (v1 &&& ~~~u, u)
-    let (ram, rm) := joinRam p.c.mem.internalRam p.m.ram q.c.mem.internalRam q.m.ram
+    let (ram, rm) := joinRam p.c.ram p.m.ram q.c.ram q.m.ram
     let (a, ma) := j p.c.cpu.a p.m.a q.c.cpu.a q.m.a
     let (x, mx) := j p.c.cpu.x p.m.x q.c.cpu.x q.m.x
     let (y, my) := j p.c.cpu.y p.m.y q.c.cpu.y q.m.y
@@ -127,8 +126,8 @@ def join (p q : Partial) : Option Partial :=
     let (bus, mbus) := j p.c.mem.openBus p.m.bus q.c.mem.openBus q.m.bus
     some {
       c := { p.c with
-        cpu := { p.c.cpu with a := a, x := x, y := y, ps := ps }
-        mem := { p.c.mem with internalRam := ram, openBus := bus } }
+        hw := { p.c.hw with cpu := { p.c.cpu with a := a, x := x, y := y, ps := ps }, mem := { openBus := bus } }
+        ram := ram }
       m := { ram := rm, a := ma, x := mx, y := my, ps := mps, bus := mbus }
       padsUnknown := p.padsUnknown || q.padsUnknown }
   else none
@@ -144,7 +143,7 @@ def fillings (p : Partial) : List Console :=
   (subsets p.m.a).flatMap fun a => (subsets p.m.x).flatMap fun x => (subsets p.m.y).flatMap fun y =>
     (subsets p.m.ps).map fun ps =>
       { p.c with
-        cpu := { p.c.cpu with a := p.c.cpu.a ||| a, x := p.c.cpu.x ||| x, y := p.c.cpu.y ||| y, ps := p.c.cpu.ps ||| ps } }
+        hw := { p.c.hw with cpu := { p.c.cpu with a := p.c.cpu.a ||| a, x := p.c.cpu.x ||| x, y := p.c.cpu.y ||| y, ps := p.c.cpu.ps ||| ps } } }
 
 /-- One instruction, and the interrupt sequence if one is due (`Cpu.exec`), on every
 console the partial console stands for. `none` if the results do not agree outside RAM and
@@ -180,14 +179,14 @@ def frameAny (buttons : List UInt8) (forkPc joinPc : UInt16) (p : Partial) : Opt
   let f0 := p.c.ppu.frameCount
   -- what the pads may hold when the routine runs: this frame's buttons, or, if they have
   -- not been sampled yet, what they held before
-  let held := if p.padsUnknown then buttons else p.c.ctl.pad1.pressed :: buttons
+  let held := if p.padsUnknown then buttons else p.c.held.pad1 :: buttons
   let (p1, fuel1) ← runUntil (fun c => c.ppu.frameCount != f0 || c.cpu.pc == forkPc) 40000
     { c := blankPads p.c, m := p.m, padsUnknown := true }
   let e ←
     if p1.c.ppu.frameCount != f0 then pure p1
     else do
       let forks ← held.mapM fun b =>
-        (let c0 : Console := { p1.c with ctl := { p1.c.ctl with next := { pad1 := b }, pad1 := { p1.c.ctl.pad1 with pressed := b } } }
+        (let c0 : Console := { p1.c with held := { p1.c.held with next := { pad1 := b }, pad1 := b } }
          -- the pads must not be sampled while a fork runs: it holds one set of buttons throughout
          (runUntil (fun c => c.ppu.frameCount != f0 || c.cpu.pc == joinPc) fuel1
            ({ c := c0, m := p1.m, padsUnknown := false } : Partial)).filter
@@ -196,7 +195,7 @@ def frameAny (buttons : List UInt8) (forkPc joinPc : UInt16) (p : Partial) : Opt
       let fuel2 := forks.foldl (fun f q => min f q.2) fuel1
       let (e, _) ← runUntil (fun c => c.ppu.frameCount != f0) fuel2 { c := blankPads j.c, m := j.m, padsUnknown := true }
       pure e
-  return { e with c := (Apu.endFrame e.c).2 }
+  return { e with c := (liftHw Apu.endFrame e.c).2 }
 
 /-- `n` frames in a row, each with any choice of buttons, checking `ok` after each. -/
 def framesAny (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Partial → Bool) : Nat → Partial → Option Partial
@@ -213,13 +212,13 @@ registers and the pads' buttons, and on every bit of RAM and the registers that 
 marked unknown. If the pads are unknown, pad 1 holds one of `buttons`. -/
 def Has (buttons : List UInt8) (p : Partial) (s : Console) : Prop :=
   frame s = frame p.c ∧
-  s.mem.internalRam.size = 0x800 ∧
-  (∀ i, i < 0x800 → s.mem.internalRam[i]! &&& ~~~p.m.ram[i]! = p.c.mem.internalRam[i]!) ∧
+  s.ram.size = 0x800 ∧
+  (∀ i, i < 0x800 → s.ram[i]! &&& ~~~p.m.ram[i]! = p.c.ram[i]!) ∧
   s.cpu.a &&& ~~~p.m.a = p.c.cpu.a ∧ s.cpu.x &&& ~~~p.m.x = p.c.cpu.x ∧
   s.cpu.y &&& ~~~p.m.y = p.c.cpu.y ∧ s.cpu.ps &&& ~~~p.m.ps = p.c.cpu.ps ∧
   s.mem.openBus &&& ~~~p.m.bus = p.c.mem.openBus ∧
-  s.ctl.pad2.pressed = p.c.ctl.pad2.pressed ∧
-  (if p.padsUnknown then s.ctl.pad1.pressed ∈ buttons else s.ctl.pad1.pressed = p.c.ctl.pad1.pressed)
+  s.held.pad2 = p.c.held.pad2 ∧
+  (if p.padsUnknown then s.held.pad1 ∈ buttons else s.held.pad1 = p.c.held.pad1)
 
 /-- Soundness of `frameAny`: if `s` is one of the consoles `p` stands for, then after a
 real frame with any of the allowed buttons held on pad 1 (and nothing on pad 2), it is one
@@ -231,8 +230,8 @@ keeps every console of both arguments; and between the pads being sampled and th
 and after the join, the pads are not used (`runF` refuses). -/
 theorem frameAny_sound (buttons : List UInt8) (forkPc joinPc : UInt16) (p p' : Partial)
     (h : frameAny buttons forkPc joinPc p = some p') (s : Console) (hs : Has buttons p s)
-    (b : UInt8) (hb : b ∈ buttons) (hpad2 : p.c.ctl.pad2.pressed = 0) :
-    Has buttons p' (Console.runFrame { pad1 := b } s) ∧ p'.c.ctl.pad2.pressed = 0 := by
+    (b : UInt8) (hb : b ∈ buttons) (hpad2 : p.c.held.pad2 = 0) :
+    Has buttons p' (Console.runFrame { pad1 := b } s) ∧ p'.c.held.pad2 = 0 := by
   sorry
 
 theorem zeros_get (n i : Nat) (hi : i < n) : (ByteArray.mk (Array.replicate n (0 : UInt8)))[i]! = 0 := by
@@ -241,7 +240,7 @@ theorem zeros_get (n i : Nat) (hi : i < n) : (ByteArray.mk (Array.replicate n (0
   simp [ByteArray.getElem_eq_getElem_data]
 
 /-- A console is one of the consoles its own exact description stands for. -/
-theorem Has.self (buttons : List UInt8) (c : Console) (h : c.mem.internalRam.size = 0x800) :
+theorem Has.self (buttons : List UInt8) (c : Console) (h : c.ram.size = 0x800) :
     Has buttons { c := c } c := by
   refine ⟨rfl, h, ?_, by simp, by simp, by simp, by simp, by simp, rfl, by simp⟩
   intro i hi
@@ -261,7 +260,7 @@ is `good` after each frame, if `ok` on a partial console makes all its consoles 
 theorem framesAny_sound (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Partial → Bool)
     (good : Console → Prop) (hok : ∀ p s, Has buttons p s → ok p = true → good s) :
     ∀ (n : Nat) (p p' : Partial), framesAny buttons forkPc joinPc ok n p = some p' →
-    p.c.ctl.pad2.pressed = 0 →
+    p.c.held.pad2 = 0 →
     ∀ (s : Console), Has buttons p s → ∀ (pads : List UInt8), (∀ b ∈ pads, b ∈ buttons) →
     0 < pads.length → pads.length ≤ n → good (s.play pads) := by
   intro n
