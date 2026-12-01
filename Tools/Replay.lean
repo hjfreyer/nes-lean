@@ -47,7 +47,7 @@ def hex2 (b : UInt8) : String :=
 
 /-- One line per instruction, in the format of `scripts/mesen_trace.lua`. -/
 def traceLine (s : Console) : String :=
-  s!"{s.cpu.cycleCount} {s.cpu.pc} {s.cpu.a.val} {s.cpu.x.val} {s.cpu.y.val} {s.cpu.sp} {s.cpu.ps.val} {s.ppu.scanline} {s.ppu.cycle} {s.ppu.frameCount}"
+  s!"{s.cpu.cycleCount} {s.cpu.pc} {s.cpu.a} {s.cpu.x} {s.cpu.y} {s.cpu.sp} {s.cpu.ps} {s.ppu.scanline} {s.ppu.cycle} {s.ppu.frameCount}"
 
 /-- Print the CPU and PPU position before each of the first `count` instructions. -/
 def trace (cart : Cartridge) (inputs : List Input) (skip count : Nat) : IO Unit := do
@@ -66,58 +66,8 @@ def trace (cart : Cartridge) (inputs : List Input) (skip count : Nat) : IO Unit 
     s := (Apu.endFrame s).2
     if s.ctl.pollCounter != polls then rest := rest.tail
 
-/-- Replay `start` frames of the movie, then run `count` frames in which the buttons of
-pad 1 in `mask` are unknown, and report how many states and runs each frame takes. -/
-def exploreFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) (mask : UInt8) : IO UInt32 := do
-  let pw : PowerOn := {}
-  let mut s := Console.powerOn cart pw {} (inputs.headD {})
-  let mut rest := inputs.drop skip
-  for _ in [1:start] do
-    let (r, s') := Console.advance cart pw (if rest.isEmpty then [{}] else rest) s
-    s := s'
-    rest := r
-  let inp : Input := { unk1 := mask }
-  let mut states := [s]
-  let t0 ← IO.monoMsNow
-  for f in [0:count] do
-    let mut next : List Console := []
-    let mut runs := 0
-    for st in states do
-      let mut todo : List (List Bool) := [[]]
-      while !todo.isEmpty do
-        let script := todo.head!
-        todo := todo.tail
-        runs := runs + 1
-        let r := Console.runFrame inp { st with script := script }
-        if r.wantsAnswer then
-          todo := (script ++ [false]) :: (script ++ [true]) :: todo
-        else if let some why := r.stuck then
-          IO.println s!"frame +{f}: stuck ({why}) at pc={r.cpu.pc} after decisions {script}"
-          return 1
-        else
-          next := Console.merge r next
-        if runs > 4096 then
-          IO.println s!"frame +{f}: more than 4096 runs, last script {script}"
-          return 1
-    states := next
-    let lv := states.map fun s => (s.mem.internalRam[0x75F]!, s.mem.ramUnk[0x75F]!, s.mem.internalRam[0x75C]!, s.mem.ramUnk[0x75C]!)
-    let unk := states.map fun s => (s.mem.ramUnk.data.filter (· != 0)).size
-    if (← IO.getEnv "DIFF").isSome then
-      for t in states do
-        let d := (List.range 0x800).filter fun i => t.mem.internalRam[i]! != states.head!.mem.internalRam[i]! || t.mem.ramUnk[i]! != states.head!.mem.ramUnk[i]!
-        IO.println s!"  pc={t.cpu.pc} cyc={t.cpu.cycleCount} mc={t.cpu.masterClock} ppu={t.ppu.scanline}/{t.ppu.cycle} cpuEq={t.cpu == states.head!.cpu} ppuEq={t.ppu == states.head!.ppu} apuEq={t.apu == states.head!.apu} ctlEq={t.ctl == states.head!.ctl} ramdiff={d}"
-    IO.println s!"frame +{f}: {states.length} states, {runs} runs, level {lv}, unknown bytes {unk}, {(← IO.monoMsNow) - t0} ms"
-    (← IO.getStdout).flush
-  return 0
-
 def main (args : List String) : IO UInt32 := do
   match args with
-  | ["--explore", rom, movie, skip, start, count, mask] =>
-    let file ← IO.FS.readBinFile rom
-    let inputs := (parseFm2 (← IO.FS.readFile movie)).toList
-    let some cart := Cartridge.ofINes file {}
-      | IO.eprintln "not an iNES image of mapper 0"; return 1
-    exploreFrom cart inputs skip.toNat! start.toNat! count.toNat! mask.toNat!.toUInt8
   | ["--trace", rom, movie, count, skip] =>
     let file ← IO.FS.readBinFile rom
     let inputs := (parseFm2 (← IO.FS.readFile movie)).toList

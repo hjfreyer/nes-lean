@@ -483,8 +483,8 @@ def updateState (cfg : Config) (p : Ppu) : Ppu := Id.run do
 see it the next time the game strobes them. -/
 def updateInputState : M Unit :=
   modCtl fun c => { c with
-    pad1 := { c.pad1 with pressed := MByte.ofMask c.next.pad1 c.next.unk1 }
-    pad2 := { c.pad2 with pressed := MByte.ofMask c.next.pad2 c.next.unk2 }
+    pad1 := { c.pad1 with pressed := c.next.pad1 }
+    pad2 := { c.pad2 with pressed := c.next.pad2 }
     resetPressed := c.next.reset
     powerPressed := c.next.power
     pollCounter := c.pollCounter + 1 }

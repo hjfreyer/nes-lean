@@ -1,5 +1,3 @@
-import NES.Masked
-
 /-!
 # Machine state of the NES, laid out the way Mesen lays it out
 
@@ -73,10 +71,10 @@ structure Cpu where
   cycleCount : UInt64 := 0
   pc : UInt16 := 0
   sp : UInt8 := 0
-  a : MByte := {}
-  x : MByte := {}
-  y : MByte := {}
-  ps : MByte := {}
+  a : UInt8 := 0
+  x : UInt8 := 0
+  y : UInt8 := 0
+  ps : UInt8 := 0
   irqFlag : UInt8 := 0
   nmiFlag : Bool := false
   masterClock : UInt64 := 0
@@ -100,9 +98,7 @@ Mesen also stores an "internal" open bus value but never reads it back
 (`GetInternalOpenBus` returns the external one), so it is not kept. -/
 structure MemoryManager where
   internalRam : ByteArray := ByteArray.mk (Array.replicate 0x800 0)
-  /-- which bits of each RAM byte are unknown -/
-  ramUnk : ByteArray := ByteArray.mk (Array.replicate 0x800 0)
-  openBus : MByte := {}
+  openBus : UInt8 := 0
   deriving Inhabited, DecidableEq
 
 inductive Mirroring where
@@ -339,17 +335,14 @@ in the order the pad shifts them out: A, B, Select, Start, Up, Down, Left, Right
 bit 0. -/
 structure Controller where
   strobe : Bool := false
-  stateBuffer : MByte := {}
-  pressed : MByte := {}
+  stateBuffer : UInt8 := 0
+  pressed : UInt8 := 0
   deriving Inhabited, DecidableEq
 
 /-- Everything a person can do to the console during one frame. -/
 structure Input where
   pad1 : UInt8 := 0
   pad2 : UInt8 := 0
-  /-- buttons of pad 1 and 2 that are not known: a set bit means "held or not" -/
-  unk1 : UInt8 := 0
-  unk2 : UInt8 := 0
   reset : Bool := false
   power : Bool := false
   deriving Inhabited, Repr, DecidableEq
@@ -401,14 +394,6 @@ structure Console where
   apu : Apu := {}
   cart : Cartridge
   ctl : ControlManager := {}
-  /-- Set, and never cleared, when the run needed a value that is not known. From then on
-  the state means nothing. -/
-  stuck : Option String := none
-  /-- Answers to use, in order, when a decision rests on an unknown bit. -/
-  script : List Bool := []
-  /-- Set when a decision on an unknown bit found the script empty: the run stopped and
-  can be tried again with a longer script. -/
-  wantsAnswer : Bool := false
   deriving Inhabited, DecidableEq
 
 /-- The port is written as state-passing code so that it reads like the C++. -/
@@ -437,32 +422,8 @@ def repeatM (n : Nat) (f : M Unit) : M Unit :=
 @[inline] def getApu : M Apu := return (← get).apu
 @[inline] def getCfg : M Config := return (← get).cfg
 
-/-- Give up: the run needed something that is not known. Only the first reason is kept. -/
-def stick (why : String) : M Unit :=
-  modify fun s => if s.stuck.isSome then s else { s with stuck := some why }
-
-/-- Use a byte where the model needs all of it. -/
-@[inline] def known (v : MByte) (what : String) : M UInt8 := do
-  if v.unk != 0 then stick what
-  return v.val
-
-/-- Take a decision. If it rests on an unknown bit, the next answer of the script is
-used, and the run is stuck when the script is empty. -/
-@[inline] def decideBit (b : MBit) (what : String) : M Bool := do
-  if !b.unk then return b.val
-  match (← get).script with
-  | [] =>
-    modify fun s => if s.stuck.isSome then s else { s with wantsAnswer := true }
-    stick what
-    return false
-  | d :: rest => modify fun s => { s with script := rest }; return d
-
-/-- `NesMemoryManager::GetOpenBus`, as a possibly unknown byte. -/
-@[inline] def getOpenBusM : M MByte := return (← get).mem.openBus
-
-/-- `NesMemoryManager::GetOpenBus`, for the parts of the console that need to know it. -/
-@[inline] def getOpenBus : M UInt8 := do known (← get).mem.openBus "open bus"
-
+/-- `NesMemoryManager::GetOpenBus`. -/
+@[inline] def getOpenBus : M UInt8 := return (← get).mem.openBus
 
 namespace Cpu
 @[inline] def setNmiFlag : M Unit := modCpu fun c => { c with nmiFlag := true }
