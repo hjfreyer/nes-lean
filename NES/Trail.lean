@@ -126,6 +126,39 @@ theorem Bare.steps_mid (k : Cartridge) : ∀ (n j : Nat) (b b' : Bare), j ≤ n 
     · simp only [Bare.steps, h1, Option.bind_some]; exact e1
     · rw [Nat.succ_sub_succ]; exact e2
 
+/-! The bare machine looks at the cartridge only through its program ROM. -/
+
+theorem busByte_congr (r : ByteArray) (k k' : Cartridge) (h : k.prgRom = k'.prgRom) (addr : UInt16) :
+    busByte r k addr = busByte r k' addr := by
+  simp only [busByte, h]
+
+theorem Bare.read_congr (k k' : Cartridge) (h : k.prgRom = k'.prgRom) (addr : UInt16) (b : Bare) :
+    b.read k addr = b.read k' addr := by
+  simp only [Bare.read, busByte_congr b.ram k k' h]
+
+theorem Prog.bare_congr {α} (k k' : Cartridge) (h : k.prgRom = k'.prgRom) (p : Prog α) :
+    ∀ b : Bare, p.bare k b = p.bare k' b := by
+  induction p with
+  | done a => intro b; rfl
+  | getRegs f ih => intro b; exact ih _ _
+  | setRegs r f ih => intro b; exact ih _ _
+  | read addr f ih =>
+    intro b
+    simp only [Prog.bare, Bare.read_congr k k' h, ih]
+  | write addr v f ih =>
+    intro b
+    simp only [Prog.bare, ih]
+  | cycle f ih => intro b; rfl
+  | takeNmi f ih => intro b; exact ih _ _
+  | quirk q f ih => intro b; exact ih _ _
+
+theorem Bare.steps_congr (k k' : Cartridge) (h : k.prgRom = k'.prgRom) : ∀ (n : Nat) (b : Bare),
+    Bare.steps k n b = Bare.steps k' n b
+  | 0, _ => rfl
+  | n + 1, b => by
+    have e : Bare.steps k n = Bare.steps k' n := funext (Bare.steps_congr k k' h n)
+    simp only [Bare.steps, Bare.step, Prog.bare_congr k k' h, e]
+
 /-- The frame does not end during any of these bus cycles. -/
 def Hw.sameFrame (h : Hw) (frame : UInt32) : List Tick → Bool
   | [] => h.ppu.frameCount == frame

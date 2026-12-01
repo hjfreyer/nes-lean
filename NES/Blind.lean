@@ -45,7 +45,7 @@ def chk {α} : Bus α → Console → List Nat → Option (α × Console × List
   | hw m k, s, T => let r := liftHw m s; (k r.1).chk r.2 T
   | ramGet i k, s, T => if i ∈ T then none else (k s.ram[i]!).chk s T
   | ramSet i v k, s, T =>
-    if i < s.ram.size then (k ()).chk (setRam i v s).2 (T.filter (· != i)) else none
+    if i < s.ram.size then (k ()).chk (setRam i v s).2 (if T.contains i then T.filter (· != i) else T) else none
   | portRead _ _, _, _ => none
   | sample k, s, T => (k ()).chk (Cpu.sampleHeld s).2 T
   | writes k, s, T =>
@@ -158,7 +158,16 @@ theorem chk_sound {ok : UInt8 → Prop} {okRam : Nat → UInt8 → Prop} {p0 : U
     simp only [chk] at h
     split at h
     · rename_i hi
-      obtain ⟨h1, s1', h2, h3⟩ := ih _ _ _ _ _ _ _ h (hb.setRam i v hi)
+      have hb' : Blind ok okRam p0 (if T.contains i then T.filter (· != i) else T) (setRam i v s).2 (setRam i v s').2 := by
+        split
+        · exact hb.setRam i v hi
+        · rename_i hc
+          have e : T.filter (· != i) = T := List.filter_eq_self.mpr (fun a ha => by
+            simp only [bne_iff_ne, ne_eq]
+            rintro rfl
+            exact hc (List.contains_iff_mem.mpr ha))
+          rw [← e]; exact hb.setRam i v hi
+      obtain ⟨h1, s1', h2, h3⟩ := ih _ _ _ _ _ _ _ h hb'
       exact ⟨by simp only [run, CM.bind_apply]; exact h1, s1', by simp only [run, CM.bind_apply]; exact h2, h3⟩
     · cases h
   | portRead a k ih => intro s s' T a s1 T1 h; cases h

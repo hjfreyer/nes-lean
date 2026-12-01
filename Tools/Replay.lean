@@ -167,13 +167,20 @@ def blindFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) 
   for f in [0:count] do
     let polls := s.ctl.pollCounter
     let frame := s.ppu.frameCount
+    let polls0 := s.held.polls
     s := { s with held := { s.held with next := rest.headD {} } }
     let mut fuel := 40000
     while fuel > 0 && s.ppu.frameCount == frame do
       match ws.find? (·.pc == s.regs.pc) with
       | some w =>
         let sp := s.regs.sp.toNat
-        let stack := (List.range (w.hi - w.lo + 1).toNat).map fun (i : Nat) => (0x100 + (sp : Int) + w.lo + (i : Int)).toNat
+        let lo : Int := if w.lo < -255 then -(sp : Int) else w.lo
+        let stack := (List.range (w.hi - lo + 1).toNat).map fun (i : Nat) => (0x100 + (sp : Int) + lo + (i : Int)).toNat
+        if !s.quiet cart || s.held.polls == polls0 then
+          IO.println s!"frame {start + f}: the console is not quiet at {w.pc}"
+          let c := s.hw.cpu
+          IO.println s!"cart {decide (s.hw.cart = cart)} halt {c.needHalt} dmc {c.dmcDmaRunning} spr {c.spriteDmaTransfer} nmiFlag {c.nmiFlag} needNmi {c.needNmi} prevNeedNmi {c.prevNeedNmi} runIrq {c.runIrq} prevRunIrq {c.prevRunIrq} bytes {s.hw.apu.dmc.bytesRemaining} nmiOn {s.hw.ppu.control.nmiOnVerticalBlank} wp {s.hw.ctl.writePending} pad1 {s.held.pad1} next {s.held.next.pad1} pad2 {s.held.pad2} {s.held.next.pad2} polls {s.held.polls} {s.hw.ctl.pollCounter} {polls0} reset {s.held.resetPressed} {s.held.next.reset} power {s.held.powerPressed} {s.held.next.power}"
+          return 1
         for _ in [0:w.n] do
           if s.ppu.frameCount != frame then
             IO.println s!"frame {start + f}: the frame ends inside the stretch at {w.pc}"

@@ -10,3 +10,4 @@ import NES.Bus
 import NES.Blind
 import NES.Trail
 import NES.BlindFrame
+import NES.BlindBare
