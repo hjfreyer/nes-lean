@@ -78,6 +78,108 @@ theorem Bare.steps_add (k) (m n : Nat) : ∀ (b b1 b2 : Bare), Bare.steps k m b 
     rw [show m + 1 + n = (m + n) + 1 by omega, Bare.steps_succ_eq, hc]
     exact this
 
+theorem Prog.bare_mapConst {α β} (k : Cartridge) (a : β) (p : Prog α) (b : Bare) :
+    (Functor.mapConst a p).bare k b = (p.bare k b).map fun r => (a, r.2) := by
+  have e : Functor.mapConst a p = (fun _ => a) <$> p := rfl
+  rw [e, Prog.bare_map]
+
+/-! ## The stack -/
+
+theorem stack_lt (sp : UInt8) : sp.toUInt16 + 256 < 0x2000 := by
+  rw [UInt16.lt_iff_toNat_lt]; simp; have := sp.toNat_lt; omega
+
+theorem stack_idx (sp : UInt8) : ((sp.toUInt16 + 256) &&& 0x07FF).toNat = 0x100 + sp.toNat := by
+  have h : (sp.toUInt16 + 256) &&& 0x07FF = sp.toUInt16 + 256 := by bv_decide
+  rw [h]; simp; have := sp.toNat_lt; omega
+
+/-- A push. -/
+theorem Bare.write_stack (b : Bare) (sp v : UInt8) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
+    b.write (sp.toUInt16 + 256) v =
+      some { b with ram := b.ram.set! (0x100 + sp.toNat) v, bus := v, port := b.port.tick } := by
+  rw [Bare.write_ram b _ v (stack_lt sp) hI, stack_idx]
+
+/-- A pull. -/
+theorem Bare.read_stack (k) (b : Bare) (sp : UInt8) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
+    b.read k (256 + sp.toUInt16) = some (b.ram[0x100 + sp.toNat]!,
+      { b with bus := b.ram[0x100 + sp.toNat]!, port := b.port.tick }) := by
+  rw [UInt16.add_comm, Bare.read_ram k b _ (stack_lt sp) hI, stack_idx]
+
+/-! ## The controller ports -/
+
+/-- A write to $4016: it reaches the pads two cycles later. -/
+theorem Bare.write_4016 (b : Bare) (v : UInt8) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
+    b.write 0x4016 v = if b.port.tick.pending = none then
+      some { b with bus := v, port := { b.port.tick with pending := some (v, false) } } else none := by
+  simp [Bare.write, hI]
+
+theorem Bare.read_4016 (k) (b : Bare) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
+    b.read k 0x4016 = if b.port.tick.pending = none then some ((b.port.tick.read 0x4016 b.bus).1,
+      { b with bus := (b.port.tick.read 0x4016 b.bus).1, port := (b.port.tick.read 0x4016 b.bus).2 }) else none := by
+  simp [Bare.read, hI]
+
+theorem Bare.read_4017 (k) (b : Bare) (hI : b.regs.ps &&& PSFlags.interrupt ≠ 0) :
+    b.read k 0x4017 = if b.port.tick.pending = none then some ((b.port.tick.read 0x4017 b.bus).1,
+      { b with bus := (b.port.tick.read 0x4017 b.bus).1, port := (b.port.tick.read 0x4017 b.bus).2 }) else none := by
+  simp [Bare.read, hI]
+
+/-! ## The I flag survives everything but `sei`, `cli`, `plp` and `rti` -/
+
+@[simp] theorem Cpu.zn_I (ps v : UInt8) : Cpu.zn ps v &&& PSFlags.interrupt = ps &&& PSFlags.interrupt := by
+  simp only [Cpu.zn, PSFlags.zero, PSFlags.negative, PSFlags.interrupt]
+  split
+  · bv_decide
+  · split <;> bv_decide
+
+@[simp] theorem Cpu.znClear_I (ps v : UInt8) :
+    Cpu.znClear ps v &&& PSFlags.interrupt = ps &&& PSFlags.interrupt := by
+  simp only [Cpu.znClear, Cpu.zn_I]
+  simp only [PSFlags.zero, PSFlags.negative, PSFlags.interrupt]; bv_decide
+
+@[simp] theorem PSFlags.ite_and (c : Prop) [Decidable c] (p q m : UInt8) :
+    (if c then p else q) &&& m = if c then p &&& m else q &&& m := by
+  split <;> rfl
+
+@[simp] theorem PSFlags.clrCNZ_I (ps : UInt8) :
+    ps &&& ~~~(PSFlags.carry ||| PSFlags.negative ||| PSFlags.zero) &&& PSFlags.interrupt =
+      ps &&& PSFlags.interrupt := by
+  simp only [PSFlags.zero, PSFlags.negative, PSFlags.interrupt, PSFlags.carry]; bv_decide
+
+@[simp] theorem PSFlags.setC_I (ps : UInt8) :
+    (ps ||| PSFlags.carry) &&& PSFlags.interrupt = ps &&& PSFlags.interrupt := by
+  simp only [PSFlags.interrupt, PSFlags.carry]; bv_decide
+
+/-! ## The carry and zero flags -/
+
+@[simp] theorem Cpu.zn_C (ps v : UInt8) : Cpu.zn ps v &&& PSFlags.carry = ps &&& PSFlags.carry := by
+  simp only [Cpu.zn, PSFlags.zero, PSFlags.negative, PSFlags.carry]
+  split
+  · bv_decide
+  · split <;> bv_decide
+
+@[simp] theorem Cpu.znClear_C (ps v : UInt8) :
+    Cpu.znClear ps v &&& PSFlags.carry = ps &&& PSFlags.carry := by
+  simp only [Cpu.znClear, Cpu.zn_C]
+  simp only [PSFlags.zero, PSFlags.negative, PSFlags.carry]; bv_decide
+
+@[simp] theorem PSFlags.clrCNZ_C (ps : UInt8) :
+    ps &&& ~~~(PSFlags.carry ||| PSFlags.negative ||| PSFlags.zero) &&& PSFlags.carry = 0 := by
+  simp only [PSFlags.zero, PSFlags.negative, PSFlags.carry]; bv_decide
+
+@[simp] theorem PSFlags.setC_C (ps : UInt8) : (ps ||| PSFlags.carry) &&& PSFlags.carry = PSFlags.carry := by
+  simp only [PSFlags.carry]; bv_decide
+
+@[simp] theorem PSFlags.carry_ne_zero : PSFlags.carry ≠ 0 := by decide
+@[simp] theorem PSFlags.zero_ne_zero : PSFlags.zero ≠ 0 := by decide
+
+/-- After a load, transfer, increment or decrement, the Z flag says whether the value is
+zero. -/
+@[simp] theorem Cpu.znClear_Z (ps v : UInt8) :
+    Cpu.znClear ps v &&& PSFlags.zero = if v = 0 then PSFlags.zero else 0 := by
+  simp only [Cpu.znClear, Cpu.zn, PSFlags.zero, PSFlags.negative]
+  split
+  · simp_all; bv_decide
+  · rename_i h; simp at h; simp only [h, if_false]; split <;> bv_decide
+
 /-- Work out one instruction of the bare machine. Pass the facts that pin down the
 instruction: the opcode and operand bytes, where the program counter is, and that the I
 flag is set. -/
@@ -86,8 +188,9 @@ macro "bare_step" "[" fs:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
     Prog.bare_modRegs, Prog.bare_busRead, Prog.bare_busWrite, Prog.bare_quirk, Functor.discard,
     Cpu.setA, Cpu.setX, Cpu.setY, Cpu.setSP, Cpu.setPC, Cpu.setPS, Cpu.setFlags, Cpu.clearFlags, Cpu.checkFlag,
     Cpu.getOpCode, Cpu.dummyRead, Cpu.readByte, Cpu.readWord, Cpu.memoryReadWord, Cpu.push, Cpu.pushWord,
-    Cpu.pop, Cpu.popWord, Cpu.readZeroPagePointer, Cpu.indexedAddr, Cpu.fetchOperand, Cpu.getOperandValue,
+    Cpu.pop, Cpu.popWord, Cpu.readZeroPagePointer, Cpu.indexedAddr, Cpu.pageCrossed, Cpu.fetchOperand, Cpu.getOperandValue,
     Cpu.add, Cpu.cmp, Cpu.shift, Cpu.shiftAddr, Cpu.shiftAcc, Cpu.branchRelative, Cpu.execOp,
-    addrModeTable, opTable, AddrMode.isMem, $fs,*])
+    addrModeTable, opTable, AddrMode.isMem, Prog.bare_mapConst, Bare.read_rom, Bare.write_stack, Bare.read_stack,
+    Bare.write_ram, Bare.read_ram, Bare.write_4016, Bare.read_4016, Bare.read_4017, Port.tick, Port.strobe, Port.read, -UInt8.toUInt16_sub, -UInt8.toUInt16_add, $fs,*])
 
 end NES
