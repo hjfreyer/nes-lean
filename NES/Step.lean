@@ -201,6 +201,43 @@ zero. -/
   simp only [PSFlags.carry, PSFlags.negative, PSFlags.zero]; bv_decide
 @[simp] theorem PSFlags.zero_ne_zero' : (0 = PSFlags.zero) = False := by decide
 
+/-! ## The flags no load, shift, compare or transfer touches -/
+
+/-- I, D, V and the two bits with no flag: everything but C, Z and N. -/
+def PSFlags.kept : UInt8 := 0x7C
+
+@[simp] theorem Cpu.zn_K (ps v : UInt8) : Cpu.zn ps v &&& PSFlags.kept = ps &&& PSFlags.kept := by
+  simp only [Cpu.zn, PSFlags.zero, PSFlags.negative, PSFlags.kept]
+  split
+  · bv_decide
+  · split <;> bv_decide
+
+@[simp] theorem Cpu.znClear_K (ps v : UInt8) : Cpu.znClear ps v &&& PSFlags.kept = ps &&& PSFlags.kept := by
+  simp only [Cpu.znClear, Cpu.zn_K]
+  simp only [PSFlags.zero, PSFlags.negative, PSFlags.kept]; bv_decide
+
+@[simp] theorem PSFlags.clrCNZ_K (ps : UInt8) :
+    ps &&& ~~~(PSFlags.carry ||| PSFlags.negative ||| PSFlags.zero) &&& PSFlags.kept = ps &&& PSFlags.kept := by
+  simp only [PSFlags.zero, PSFlags.negative, PSFlags.kept, PSFlags.carry]; bv_decide
+@[simp] theorem PSFlags.clrNZ_K (ps : UInt8) :
+    ps &&& ~~~(PSFlags.negative ||| PSFlags.zero) &&& PSFlags.kept = ps &&& PSFlags.kept := by
+  simp only [PSFlags.zero, PSFlags.negative, PSFlags.kept]; bv_decide
+@[simp] theorem PSFlags.setC_K (ps : UInt8) : (ps ||| PSFlags.carry) &&& PSFlags.kept = ps &&& PSFlags.kept := by
+  simp only [PSFlags.kept, PSFlags.carry]; bv_decide
+@[simp] theorem PSFlags.setZ_K (ps : UInt8) : (ps ||| PSFlags.zero) &&& PSFlags.kept = ps &&& PSFlags.kept := by
+  simp only [PSFlags.kept, PSFlags.zero]; bv_decide
+@[simp] theorem PSFlags.setN_K (ps : UInt8) : (ps ||| PSFlags.negative) &&& PSFlags.kept = ps &&& PSFlags.kept := by
+  simp only [PSFlags.kept, PSFlags.negative]; bv_decide
+
+/-- If those flags are as they were, the I flag is still set. -/
+theorem PSFlags.kept_I {ps ps' : UInt8} (h : ps' &&& PSFlags.kept = ps &&& PSFlags.kept)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) : ps' &&& PSFlags.interrupt ≠ 0 := by
+  simp only [PSFlags.kept, PSFlags.interrupt] at *; revert h hI; bv_decide
+
+/-- A status byte is its kept flags together with C, Z and N. -/
+theorem PSFlags.split (ps : UInt8) : ps = (ps &&& PSFlags.kept) ||| (ps &&& 0x83) := by
+  simp only [PSFlags.kept]; bv_decide
+
 /-- Work out one instruction of the bare machine. Pass the facts that pin down the
 instruction: the opcode and operand bytes, where the program counter is, and that the I
 flag is set. -/

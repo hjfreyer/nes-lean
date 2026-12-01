@@ -62,6 +62,28 @@ def Hw.rdPort : Hw → Hw := Hw.cycle true fun h => { h with ctl := ControlManag
 /-- The hardware across a write of `v` to $4016. -/
 def Hw.wrPort (v : UInt8) : Hw → Hw := Hw.cycle false fun h => (ControlManager.writeRam 0x4016 v h).2
 
+/-- One bus cycle, as far as the hardware can tell: a read (`R`) or a write (`W`) of RAM
+or ROM, a read of a controller port (`P`), or a write of `v` to $4016 (`S v`). -/
+inductive Tick where
+  | R | W | P
+  | S (v : UInt8)
+  deriving DecidableEq, Repr
+
+def Hw.tick (h : Hw) : Tick → Hw
+  | .R => h.rd
+  | .W => h.wr
+  | .P => h.rdPort
+  | .S v => h.wrPort v
+
+/-- The hardware after a list of bus cycles. A stretch of code whose list of cycles is
+the same in two runs leaves the same hardware behind in both. -/
+def Hw.run (h : Hw) (l : List Tick) : Hw := l.foldl Hw.tick h
+
+theorem Hw.run_nil (h : Hw) : h.run [] = h := rfl
+
+theorem Hw.run_append (h : Hw) (l1 l2 : List Tick) : h.run (l1 ++ l2) = (h.run l1).run l2 :=
+  List.foldl_append ..
+
 /-- The bare machine. The ROM is fixed. `hw` is the hardware, which the program cannot
 see; each bus cycle moves it along by one of the four functions above. -/
 structure Bare where
