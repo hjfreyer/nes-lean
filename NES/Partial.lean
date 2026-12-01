@@ -190,6 +190,89 @@ def frameAny (buttons : List UInt8) (forkPc joinPc : UInt16) (p : Partial) : Opt
       runUntil (fun c => c.ppu.frameCount != f0) 40000 { c := blankPads j.c, m := j.m, padsUnknown := true }
   return { e with c := (Apu.endFrame e.c).2 }
 
+/-- `n` frames in a row, each with any choice of buttons, checking `ok` after each. -/
+def framesAny (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Console → Bool) : Nat → Partial → Option Partial
+  | 0, p => some p
+  | n + 1, p =>
+    match frameAny buttons forkPc joinPc p with
+    | none => none
+    | some q => if ok q.c then framesAny buttons forkPc joinPc ok n q else none
+
+/-! ## What a partial console stands for -/
+
+/-- `s` is one of the consoles `p` stands for: it agrees with `p.c` outside RAM, the
+registers and the pads' buttons, and on every bit of RAM and the registers that is not
+marked unknown. If the pads are unknown, pad 1 holds one of `buttons`. -/
+def Has (buttons : List UInt8) (p : Partial) (s : Console) : Prop :=
+  frame s = frame p.c ∧
+  s.mem.internalRam.size = 0x800 ∧
+  (∀ i, i < 0x800 → s.mem.internalRam[i]! &&& ~~~p.m.ram[i]! = p.c.mem.internalRam[i]!) ∧
+  s.cpu.a &&& ~~~p.m.a = p.c.cpu.a ∧ s.cpu.x &&& ~~~p.m.x = p.c.cpu.x ∧
+  s.cpu.y &&& ~~~p.m.y = p.c.cpu.y ∧ s.cpu.ps &&& ~~~p.m.ps = p.c.cpu.ps ∧
+  s.mem.openBus &&& ~~~p.m.bus = p.c.mem.openBus ∧
+  s.ctl.pad2.pressed = p.c.ctl.pad2.pressed ∧
+  (if p.padsUnknown then s.ctl.pad1.pressed ∈ buttons else s.ctl.pad1.pressed = p.c.ctl.pad1.pressed)
+
+/-- Soundness of `frameAny`: if `s` is one of the consoles `p` stands for, then after a
+real frame with any of the allowed buttons held on pad 1 (and nothing on pad 2), it is one
+of the consoles the result stands for.
+
+Not proved yet. The argument: `Prog.runF` on a filling-in of `p` that agrees with `s` does
+what `Prog.run` does on `s` (by induction over the program, like `Prog.run_bare`); `join`
+keeps every console of both arguments; and between the pads being sampled and the fork,
+and after the join, the pads are not used (`runF` refuses). -/
+theorem frameAny_sound (buttons : List UInt8) (forkPc joinPc : UInt16) (p p' : Partial)
+    (h : frameAny buttons forkPc joinPc p = some p') (s : Console) (hs : Has buttons p s)
+    (b : UInt8) (hb : b ∈ buttons) (hpad2 : p.c.ctl.pad2.pressed = 0) :
+    Has buttons p' (Console.runFrame { pad1 := b } s) ∧ p'.c.ctl.pad2.pressed = 0 := by
+  sorry
+
+/-- Play frames with the given buttons on pad 1. -/
+def _root_.NES.Console.play (s : Console) (pads : List UInt8) : Console :=
+  pads.foldl (fun s b => Console.runFrame { pad1 := b } s) s
+
+theorem _root_.NES.Console.play_nil (s : Console) : s.play [] = s := rfl
+theorem _root_.NES.Console.play_cons (s : Console) (b : UInt8) (r : List UInt8) :
+    s.play (b :: r) = (Console.runFrame { pad1 := b } s).play r := rfl
+
+/-- Soundness of `framesAny`: every real play of at most `n` frames with allowed buttons
+passes `ok` after each frame. -/
+theorem framesAny_sound (buttons : List UInt8) (forkPc joinPc : UInt16) (ok : Console → Bool)
+    (hok : ∀ p s, Has buttons p s → ok p.c = true → ok s = true) :
+    ∀ (n : Nat) (p p' : Partial), framesAny buttons forkPc joinPc ok n p = some p' →
+    p.c.ctl.pad2.pressed = 0 →
+    ∀ (s : Console), Has buttons p s → ∀ (pads : List UInt8), (∀ b ∈ pads, b ∈ buttons) →
+    0 < pads.length → pads.length ≤ n → ok (s.play pads) = true := by
+  intro n
+  induction n with
+  | zero => intro p p' _ _ s _ pads _ h0 hn; omega
+  | succ n ih =>
+    intro p p' h h2 s hs pads hpads h0 hn
+    match pads, h0 with
+    | b :: rest, _ =>
+      simp only [framesAny] at h
+      revert h
+      generalize hq : frameAny buttons forkPc joinPc p = o
+      intro h
+      cases o with
+      | none => cases h
+      | some q =>
+        have h : (if ok q.c = true then framesAny buttons forkPc joinPc ok n q else none) = some p' := h
+        by_cases hokq : ok q.c = true
+        · rw [if_pos hokq] at h
+          have hb : b ∈ buttons := hpads b List.mem_cons_self
+          obtain ⟨hq1, hq2⟩ := frameAny_sound buttons forkPc joinPc p q hq s hs b hb h2
+          cases rest with
+          | nil =>
+            rw [Console.play_cons, Console.play_nil]
+            exact hok q _ hq1 hokq
+          | cons b2 rest2 =>
+            rw [Console.play_cons]
+            exact ih q p' h hq2 (Console.runFrame { pad1 := b } s) hq1 (b2 :: rest2)
+              (fun x hx => hpads x (List.mem_cons_of_mem _ hx)) (Nat.succ_pos _) (Nat.le_of_succ_le_succ hn)
+        · rw [if_neg hokq] at h
+          cases h
+
 end Partial
 
 end NES
