@@ -2,7 +2,7 @@ import NES.Bus
 
 /-! # Runs that differ only in what player 1 holds
 
-`Blind ok p0 T s s'` says that the console `s'` is the console `s` except for the buttons of
+`Blind ok okRam p0 T s s'` says that the console `s'` is the console `s` except for the buttons of
 pad 1 (held now, and held for the next sample) and the bytes of RAM listed in `T`. `ok`
 is whatever is known about the buttons of the other run.
 
@@ -14,12 +14,14 @@ program overwrites are no longer different. -/
 
 namespace NES
 
-structure Blind (ok : UInt8 → Prop) (p0 : UInt32) (T : List Nat) (s s' : Console) : Prop where
+structure Blind (ok : UInt8 → Prop) (okRam : Nat → UInt8 → Prop) (p0 : UInt32) (T : List Nat) (s s' : Console) : Prop where
   hw : s'.hw = s.hw
   regs : s'.regs = s.regs
   bus : s'.bus = s.bus
   size : s'.ram.size = s.ram.size
   ram : ∀ i, i ∉ T → s'.ram[i]! = s.ram[i]!
+  /-- what is known about the bytes that differ -/
+  ramT : ∀ i, i ∈ T → okRam i s'.ram[i]!
   shift1 : s'.held.shift1 = s.held.shift1
   shift2 : s'.held.shift2 = s.held.shift2
   polls : s'.held.polls = s.held.polls
@@ -57,25 +59,26 @@ end Bus
 
 namespace Blind
 
-variable {ok : UInt8 → Prop} {p0 : UInt32} {T : List Nat} {s s' : Console}
+variable {ok : UInt8 → Prop} {okRam : Nat → UInt8 → Prop} {p0 : UInt32} {T : List Nat} {s s' : Console}
 
-theorem liftHw {β} (hb : Blind ok p0 T s s') (m : M β) :
-    (liftHw m s').1 = (liftHw m s).1 ∧ Blind ok p0 T (liftHw m s).2 (liftHw m s').2 := by
+theorem liftHw {β} (hb : Blind ok okRam p0 T s s') (m : M β) :
+    (liftHw m s').1 = (liftHw m s).1 ∧ Blind ok okRam p0 T (liftHw m s).2 (liftHw m s').2 := by
   rw [liftHw_apply, liftHw_apply, hb.hw]; exact ⟨rfl, { hb with hw := rfl }⟩
 
-theorem latch (hb : Blind ok p0 T s s') (v : UInt8) : Blind ok p0 T (latchBus v s).2 (latchBus v s').2 := by
+theorem latch (hb : Blind ok okRam p0 T s s') (v : UInt8) : Blind ok okRam p0 T (latchBus v s).2 (latchBus v s').2 := by
   cases s; cases s'; exact { hb with bus := rfl }
 
-theorem putRegs (hb : Blind ok p0 T s s') (r : Regs) : Blind ok p0 T (Bus.putRegs r s).2 (Bus.putRegs r s').2 := by
+theorem putRegs (hb : Blind ok okRam p0 T s s') (r : Regs) : Blind ok okRam p0 T (Bus.putRegs r s).2 (Bus.putRegs r s').2 := by
   cases s; cases s'; exact { hb with regs := rfl }
 
-theorem setRam (hb : Blind ok p0 T s s') (i : Nat) (v : UInt8) (hi : i < s.ram.size) :
-    Blind ok p0 (T.filter (· != i)) (Bus.setRam i v s).2 (Bus.setRam i v s').2 := by
+theorem setRam (hb : Blind ok okRam p0 T s s') (i : Nat) (v : UInt8) (hi : i < s.ram.size) :
+    Blind ok okRam p0 (T.filter (· != i)) (Bus.setRam i v s).2 (Bus.setRam i v s').2 := by
   cases s; cases s'
   have hsz := hb.size
   have hram := hb.ram
-  simp only at hsz hram hi
-  refine { hb with size := ?_, ram := ?_ }
+  have hramT := hb.ramT
+  simp only at hsz hram hramT hi
+  refine { hb with size := ?_, ram := ?_, ramT := ?_ }
   · show (ByteArray.set! _ i v).size = (ByteArray.set! _ i v).size
     rw [ByteArray.size_set!, ByteArray.size_set!]; exact hsz
   · intro j hj
@@ -89,27 +92,32 @@ theorem setRam (hb : Blind ok p0 T s s') (i : Nat) (v : UInt8) (hi : i < s.ram.s
       apply hj
       simp only [List.mem_filter, bne_iff_ne, ne_eq]
       exact ⟨hm, fun h => hne h.symm⟩
+  · intro j hj
+    simp only [List.mem_filter, bne_iff_ne, ne_eq] at hj
+    show okRam j (ByteArray.set! _ i v)[j]!
+    rw [ByteArray.getElem!_set!_ne _ _ _ _ (fun h => hj.2 h.symm)]
+    exact hramT j hj.1
 
-theorem sample (hb : Blind ok p0 T s s') : Blind ok p0 T (Cpu.sampleHeld s).2 (Cpu.sampleHeld s').2 := by
+theorem sample (hb : Blind ok okRam p0 T s s') : Blind ok okRam p0 T (Cpu.sampleHeld s).2 (Cpu.sampleHeld s').2 := by
   cases s with | mk h r b m held =>
   cases s' with | mk h' r' b' m' held' =>
   have e1 := hb.hw; have e2 := hb.polls
   simp only at e1 e2
   subst e1
-  show Blind ok p0 T (if _ then _ else _) (if _ then _ else _)
+  show Blind ok okRam p0 T (if _ then _ else _) (if _ then _ else _)
   simp only [e2]
   split
   · exact { hb with polls := rfl, pad2 := hb.next2, reset := hb.nextReset, power := hb.nextPower, ok1 := hb.okNext, steady := fun _ => rfl }
   · exact hb
 
-theorem writes (hb : Blind ok p0 T s s') (h : (s.hw.ctl.writePending == 1) = false) :
-    Blind ok p0 T (ControlManager.processWrites s).2 (ControlManager.processWrites s').2 := by
+theorem writes (hb : Blind ok okRam p0 T s s') (h : (s.hw.ctl.writePending == 1) = false) :
+    Blind ok okRam p0 T (ControlManager.processWrites s).2 (ControlManager.processWrites s').2 := by
   cases s with | mk h0 r b m held =>
   cases s' with | mk h' r' b' m' held' =>
   have e1 := hb.hw
   simp only at e1 h
   subst e1
-  show Blind ok p0 T ⟨_, _, _, _, ControlManager.strobePads _ _⟩ ⟨_, _, _, _, ControlManager.strobePads _ _⟩
+  show Blind ok okRam p0 T ⟨_, _, _, _, ControlManager.strobePads _ _⟩ ⟨_, _, _, _, ControlManager.strobePads _ _⟩
   simp only [ControlManager.strobePads, h]
   exact { hb with hw := rfl }
 
@@ -117,10 +125,10 @@ end Blind
 
 namespace Bus
 
-theorem chk_sound {ok : UInt8 → Prop} {p0 : UInt32} {α} (p : Bus α) :
+theorem chk_sound {ok : UInt8 → Prop} {okRam : Nat → UInt8 → Prop} {p0 : UInt32} {α} (p : Bus α) :
     ∀ (s s' : Console) (T : List Nat) (a : α) (s1 : Console) (T1 : List Nat),
-      p.chk s T = some (a, s1, T1) → Blind ok p0 T s s' →
-      p.run s = (a, s1) ∧ ∃ s1', p.run s' = (a, s1') ∧ Blind ok p0 T1 s1 s1' := by
+      p.chk s T = some (a, s1, T1) → Blind ok okRam p0 T s s' →
+      p.run s = (a, s1) ∧ ∃ s1', p.run s' = (a, s1') ∧ Blind ok okRam p0 T1 s1 s1' := by
   induction p with
   | done a =>
     intro s s' T a' s1 T1 h hb
