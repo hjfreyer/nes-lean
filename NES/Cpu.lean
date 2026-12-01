@@ -682,6 +682,12 @@ def execOp (op : Op) (mode : AddrMode) (operand : UInt16) : Prog Unit := do
 
 /-! ## Running a program on the console -/
 
+/-- Is an NMI due? If so, it is taken. -/
+def pollNmi : M Bool := do
+  let nmi := (← getCpu).needNmi
+  if nmi then modCpu fun c => { c with needNmi := false }
+  return nmi
+
 /-- Run a program on the whole console: every bus access is a full CPU cycle. -/
 def _root_.NES.Prog.run {α} : Prog α → M α
   | .done a => pure a
@@ -694,10 +700,7 @@ def _root_.NES.Prog.run {α} : Prog α → M α
   | .read addr k => do (k (← memoryRead addr)).run
   | .write addr v k => do memoryWrite addr v; (k ()).run
   | .cycle k => do (k (← getCpu).cycleCount).run
-  | .takeNmi k => do
-    let nmi := (← getCpu).needNmi
-    if nmi then modCpu fun c => { c with needNmi := false }
-    (k nmi).run
+  | .takeNmi k => do (k (← pollNmi)).run
   | .quirk q k => do
     match q with
     | .branch => modCpu fun c => if c.runIrq && !c.prevRunIrq then { c with runIrq := false } else c
