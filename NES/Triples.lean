@@ -36,13 +36,13 @@ theorem repeatM_spec (n : Nat) (f : M Unit) (I : Assertion (.arg Console .pure))
   | zero => unfold NES.repeatM; mvcgen
   | succ n ih => unfold NES.repeatM; mvcgen [h, ih]
 
-theorem modCpu_sees (r k g) (f : Cpu → Cpu) (h : ∀ c, c.noDma → (f c).core = c.core ∧ (f c).noDma) :
+theorem modCpu_sees (r k g) (f : Cpu → Cpu) (h : ∀ c, c.noDma → c.core = g → (f c).core = c.core ∧ (f c).noDma) :
     ⦃Sees r k g⦄ modCpu f ⦃⇓ _ => Sees r k g⦄ := by
   mvcgen [modCpu]
   all_goals (simp_all +zetaDelta)
 
 theorem Cpu.clearNmiFlag_sees (r k g) : ⦃Sees r k g⦄ Cpu.clearNmiFlag ⦃⇓ _ => Sees r k g⦄ := by
-  unfold Cpu.clearNmiFlag; exact modCpu_sees r k g _ (fun _ h => ⟨rfl, by simp_all [Cpu.noDma]⟩)
+  unfold Cpu.clearNmiFlag; exact modCpu_sees r k g _ (fun _ h _ => ⟨rfl, by simp_all [Cpu.noDma]⟩)
 
 /-- The NMI line is never raised while the PPU's NMI output is off. -/
 theorem Cpu.setNmiFlag_never (Q : PostCond Unit (.arg Console .pure)) : ⦃⌜False⌝⦄ Cpu.setNmiFlag ⦃Q⦄ := by
@@ -149,10 +149,10 @@ theorem modApu_sees (r k g) (f : Apu → Apu) (h : ∀ a, a.dmc.bytesRemaining =
   all_goals (simp_all +zetaDelta)
 
 theorem Cpu.stopDmcTransfer_sees (r k g) : ⦃Sees r k g⦄ Cpu.stopDmcTransfer ⦃⇓ _ => Sees r k g⦄ := by
-  unfold Cpu.stopDmcTransfer; exact modCpu_sees r k g _ (fun c h => by unfold Cpu.noDma at h; simp_all [Cpu.noDma, Cpu.core])
+  unfold Cpu.stopDmcTransfer; exact modCpu_sees r k g _ (fun c h _ => by unfold Cpu.noDma at h; simp_all [Cpu.noDma, Cpu.core])
 
 theorem Cpu.setIrqSource_sees (r k g) (src : UInt8) : ⦃Sees r k g⦄ Cpu.setIrqSource src ⦃⇓ _ => Sees r k g⦄ := by
-  unfold Cpu.setIrqSource; exact modCpu_sees r k g _ (fun _ h => ⟨rfl, h⟩)
+  unfold Cpu.setIrqSource; exact modCpu_sees r k g _ (fun _ h _ => ⟨rfl, h⟩)
 
 theorem DeltaModulationChannel.startDmcTransfer_sees (r k g) :
     ⦃Sees r k g⦄ DeltaModulationChannel.startDmcTransfer ⦃⇓ _ => Sees r k g⦄ := by
