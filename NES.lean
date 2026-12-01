@@ -6,3 +6,5 @@ import NES.Exact
 import NES.Refine
 import NES.Step
 import NES.Partial
+import NES.Bus
+import NES.Blind
