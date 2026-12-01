@@ -1,0 +1,9 @@
+# cache and other artifacts produced by Lean's Lake build tool
+.lake/
+
+# game ROMs are copyrighted and must not be committed
+rom/
+*.nes
+
+# Python bytecode caches
+__pycache__/

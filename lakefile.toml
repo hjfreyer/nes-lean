@@ -1,0 +1,11 @@
+name = "nes"
+defaultTargets = ["NES"]
+
+# The console model. Builds without any ROM.
+[[lean_lib]]
+name = "NES"
+
+# Replays an FM2 movie on the model and prints RAM after every frame.
+[[lean_exe]]
+name = "nes-replay"
+root = "Tools.Replay"
