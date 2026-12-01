@@ -165,32 +165,37 @@ def step : Partial → Option Partial
     | [q] => some q
     | _ => joinAll outs
 
-/-- Step until `stop` holds. -/
-def runUntil (stop : Console → Bool) : Nat → Partial → Option Partial
+/-- Step until `stop` holds. Also returns the fuel left over. -/
+def runUntil (stop : Console → Bool) : Nat → Partial → Option (Partial × Nat)
   | 0, _ => none
-  | fuel + 1, p => if stop p.c then some p else (step p).bind (runUntil stop fuel)
+  | fuel + 1, p => if stop p.c then some (p, fuel + 1) else (step p).bind (runUntil stop fuel)
 
 /-- One frame in which pad 1 holds any one of `buttons`. The frame is run once, with the
 pads unusable, until the program reaches `forkPc` (the call of the routine that reads the
 pads). There each choice of buttons is run on its own until `joinPc` (the return from that
 routine), where all of them must agree outside RAM and the registers. From there the
-frame continues once, again with the pads unusable. -/
+frame continues once, again with the pads unusable. The three stretches share the 40000
+instructions that `Console.runFrame` allows a frame; the slowest fork counts. -/
 def frameAny (buttons : List UInt8) (forkPc joinPc : UInt16) (p : Partial) : Option Partial := do
   let f0 := p.c.ppu.frameCount
   -- what the pads may hold when the routine runs: this frame's buttons, or, if they have
   -- not been sampled yet, what they held before
   let held := if p.padsUnknown then buttons else p.c.ctl.pad1.pressed :: buttons
-  let p1 ← runUntil (fun c => c.ppu.frameCount != f0 || c.cpu.pc == forkPc) 40000
+  let (p1, fuel1) ← runUntil (fun c => c.ppu.frameCount != f0 || c.cpu.pc == forkPc) 40000
     { c := blankPads p.c, m := p.m, padsUnknown := true }
   let e ←
     if p1.c.ppu.frameCount != f0 then pure p1
     else do
       let forks ← held.mapM fun b =>
         (let c0 : Console := { p1.c with ctl := { p1.c.ctl with next := { pad1 := b }, pad1 := { p1.c.ctl.pad1 with pressed := b } } }
-         runUntil (fun c => c.ppu.frameCount != f0 || c.cpu.pc == joinPc) 40000
-           ({ c := c0, m := p1.m, padsUnknown := false } : Partial))
-      let j ← joinAll forks
-      runUntil (fun c => c.ppu.frameCount != f0) 40000 { c := blankPads j.c, m := j.m, padsUnknown := true }
+         -- the pads must not be sampled while a fork runs: it holds one set of buttons throughout
+         (runUntil (fun c => c.ppu.frameCount != f0 || c.cpu.pc == joinPc) fuel1
+           ({ c := c0, m := p1.m, padsUnknown := false } : Partial)).filter
+             fun q => q.1.c.ctl.pollCounter == p1.c.ctl.pollCounter)
+      let j ← joinAll (forks.map (·.1))
+      let fuel2 := forks.foldl (fun f q => min f q.2) fuel1
+      let (e, _) ← runUntil (fun c => c.ppu.frameCount != f0) fuel2 { c := blankPads j.c, m := j.m, padsUnknown := true }
+      pure e
   return { e with c := (Apu.endFrame e.c).2 }
 
 /-- `n` frames in a row, each with any choice of buttons, checking `ok` after each. -/
