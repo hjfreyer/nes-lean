@@ -132,8 +132,8 @@ theorem Cpu.memoryWrite_hw_port (v : UInt8) (s : Console) (hI : s.regs.ps &&& PS
 
 /-- What a read cycle of the bare machine does to its hardware is what the console's does. -/
 theorem Cpu.memoryRead_bare_hw (k : Cartridge) (b : Bare) (addr : UInt16) (v : UInt8) (b' : Bare)
-    (h : b.read k addr = some (v, b')) (s : Console) (hs : (Sees k b s).down) (hh : s.hw = b.hw) :
-    (Cpu.memoryRead addr s).2.hw = b'.hw := by
+    (h : b.read k addr = some (v, b')) (s : Console) (hs : (Sees k b s).down) (hh : s.hw = b.hw.val) :
+    (Cpu.memoryRead addr s).2.hw = b'.hw.val := by
   obtain ⟨_, _, hr, hd, _⟩ := hs
   unfold Bare.read at h
   split at h
@@ -144,18 +144,18 @@ theorem Cpu.memoryRead_bare_hw (k : Cartridge) (b : Bare) (addr : UInt16) (v : U
     · rename_i ha
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨_, rfl⟩ := h
-      rw [Cpu.memoryRead_hw addr s hd hI ha, hh]
+      rw [Cpu.memoryRead_hw addr s hd hI ha, hh, Trail.val_rd]
     · split at h
       · rename_i hp
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨_, rfl⟩ := h
-        rw [Cpu.memoryRead_hw_port addr s hd hI hp.1, hh]
+        rw [Cpu.memoryRead_hw_port addr s hd hI hp.1, hh, Trail.val_rdPort]
       · simp at h
 
 /-- The same for a write cycle. -/
 theorem Cpu.memoryWrite_bare_hw (k : Cartridge) (b : Bare) (addr : UInt16) (v : UInt8) (b' : Bare)
-    (h : b.write addr v = some b') (s : Console) (hs : (Sees k b s).down) (hh : s.hw = b.hw) :
-    (Cpu.memoryWrite addr v s).2.hw = b'.hw := by
+    (h : b.write addr v = some b') (s : Console) (hs : (Sees k b s).down) (hh : s.hw = b.hw.val) :
+    (Cpu.memoryWrite addr v s).2.hw = b'.hw.val := by
   obtain ⟨_, _, hr, hd, _⟩ := hs
   unfold Bare.write at h
   split at h
@@ -166,13 +166,13 @@ theorem Cpu.memoryWrite_bare_hw (k : Cartridge) (b : Bare) (addr : UInt16) (v : 
     · rename_i ha
       simp only [Option.some.injEq] at h
       subst h
-      rw [Cpu.memoryWrite_hw_ram addr v s hI ha, hh]
+      rw [Cpu.memoryWrite_hw_ram addr v s hI ha, hh, Trail.val_wr]
     · split at h
       · rename_i hp
         simp only [Option.some.injEq] at h
         subst h
         obtain ⟨rfl, hp⟩ := hp
-        rw [Cpu.memoryWrite_hw_port v s hI, hh]
+        rw [Cpu.memoryWrite_hw_port v s hI, hh, Trail.val_wrPort]
       · simp at h
 
 /-- If the bare machine can do a read cycle, the console does the same, hardware included. -/

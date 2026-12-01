@@ -8,3 +8,5 @@ import NES.Step
 import NES.Partial
 import NES.Bus
 import NES.Blind
+import NES.Trail
+import NES.BlindFrame

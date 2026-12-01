@@ -84,6 +84,67 @@ theorem Hw.run_nil (h : Hw) : h.run [] = h := rfl
 theorem Hw.run_append (h : Hw) (l1 l2 : List Tick) : h.run (l1 ++ l2) = (h.run l1).run l2 :=
   List.foldl_append ..
 
+/-- The hardware as the bare machine carries it: where it started, and the bus cycles
+since then, latest first. The hardware itself is `Trail.val`. Keeping the list rather
+than the result means that a statement "this code leaves the hardware at `hw.run l`" also
+says which cycles the code went through, one instruction at a time. -/
+structure Trail where
+  start : Hw
+  ticks : List Tick := []
+
+namespace Trail
+
+def tick (t : Trail) (x : Tick) : Trail := { t with ticks := x :: t.ticks }
+/-- The hardware across a read of RAM or ROM. -/
+def rd (t : Trail) : Trail := t.tick .R
+/-- The hardware across a write to RAM. -/
+def wr (t : Trail) : Trail := t.tick .W
+/-- The hardware across a read of a controller port. -/
+def rdPort (t : Trail) : Trail := t.tick .P
+/-- The hardware across a write of `v` to $4016. -/
+def wrPort (v : UInt8) (t : Trail) : Trail := t.tick (.S v)
+
+/-- The trail after a list of bus cycles. -/
+def run (t : Trail) (l : List Tick) : Trail := l.foldl Trail.tick t
+
+theorem run_nil (t : Trail) : t.run [] = t := rfl
+
+theorem run_append (t : Trail) (l1 l2 : List Tick) : t.run (l1 ++ l2) = (t.run l1).run l2 :=
+  List.foldl_append ..
+
+theorem run_ticks (t : Trail) (l : List Tick) : (t.run l).ticks = l.reverse ++ t.ticks := by
+  induction l generalizing t with
+  | nil => rfl
+  | cons x l ih => simp only [run, List.foldl_cons] at ih ⊢; rw [ih]; simp [tick]
+
+theorem run_start (t : Trail) (l : List Tick) : (t.run l).start = t.start := by
+  induction l generalizing t with
+  | nil => rfl
+  | cons x l ih => simp only [run, List.foldl_cons] at ih ⊢; rw [ih]; rfl
+
+/-- The hardware a trail stands for. -/
+def val (t : Trail) : Hw := t.start.run t.ticks.reverse
+
+theorem val_tick (t : Trail) (x : Tick) : (t.tick x).val = t.val.tick x := by
+  simp [val, tick, Hw.run, List.foldl_append]
+
+theorem val_rd (t : Trail) : t.rd.val = t.val.rd := val_tick t .R
+theorem val_wr (t : Trail) : t.wr.val = t.val.wr := val_tick t .W
+theorem val_rdPort (t : Trail) : t.rdPort.val = t.val.rdPort := val_tick t .P
+theorem val_wrPort (v : UInt8) (t : Trail) : (t.wrPort v).val = t.val.wrPort v := val_tick t (.S v)
+
+theorem val_run (t : Trail) (l : List Tick) : (t.run l).val = t.val.run l := by
+  induction l generalizing t with
+  | nil => rfl
+  | cons x l ih => simp only [run, Hw.run, List.foldl_cons] at ih ⊢; rw [ih, val_tick]
+
+/-- A trail that starts here. -/
+def _root_.NES.Hw.trail (h : Hw) : Trail := { start := h }
+
+theorem _root_.NES.Hw.trail_val (h : Hw) : h.trail.val = h := rfl
+
+end Trail
+
 /-- The bare machine. The ROM is fixed. `hw` is the hardware, which the program cannot
 see; each bus cycle moves it along by one of the four functions above. -/
 structure Bare where
@@ -91,7 +152,7 @@ structure Bare where
   ram : ByteArray
   bus : UInt8 := 0
   port : Port := {}
-  hw : Hw
+  hw : Trail
 
 /-- What a read of RAM or ROM returns. -/
 def busByte (r : ByteArray) (k : Cartridge) (addr : UInt16) : UInt8 :=
@@ -147,6 +208,6 @@ abbrev Sees (k : Cartridge) (b : Bare) : Assertion (.arg Console .pure) :=
 
 /-- The same, and the hardware is exactly the bare machine's. -/
 abbrev SeesHw (k : Cartridge) (b : Bare) : Assertion (.arg Console .pure) :=
-  fun s => ⌜(Sees k b s).down ∧ s.hw = b.hw⌝
+  fun s => ⌜(Sees k b s).down ∧ s.hw = b.hw.val⌝
 
 end NES
