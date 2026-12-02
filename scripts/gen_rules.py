@@ -72,6 +72,8 @@ READ = {
     "cmp": dict(ps="Cpu.cmpFlags ps a (V)"),
     "cpx": dict(ps="Cpu.cmpFlags ps x (V)"),
     "cpy": dict(ps="Cpu.cmpFlags ps y (V)"),
+    "adc": dict(a="Cpu.adcA ps a (V)", ps="Cpu.adcPS ps a (V)"),
+    "sbc": dict(a="Cpu.adcA ps a ((V) ^^^ 0xFF)", ps="Cpu.adcPS ps a ((V) ^^^ 0xFF)"),
 }
 READ_OPS = {
     "lda": dict(imm=0xA9, zp=0xA5, abs=0xAD, absX=0xBD, absY=0xB9),
@@ -83,6 +85,8 @@ READ_OPS = {
     "cmp": dict(imm=0xC9, zp=0xC5, abs=0xCD, absX=0xDD, absY=0xD9),
     "cpx": dict(imm=0xE0, zp=0xE4, abs=0xEC),
     "cpy": dict(imm=0xC0, zp=0xC4, abs=0xCC),
+    "adc": dict(imm=0x69, zp=0x65, abs=0x6D, absX=0x7D, absY=0x79),
+    "sbc": dict(imm=0xE9, zp=0xE5, abs=0xED, absX=0xFD, absY=0xF9),
 }
 MODE_DOC = dict(imm="#v", zp="zp", abs="abs", absX="abs,x", absY="abs,y")
 P3 = "port.tick.tick.tick"
@@ -91,7 +95,7 @@ def addr_of(mode):
     return {"abs": ABS, "absX": f"({ABS} + x.toUInt16)", "absY": f"({ABS} + y.toUInt16)"}[mode]
 
 def gen_read():
-    emit("/-! ## Loads, logic and compares -/\n")
+    emit("/-! ## Loads, logic, compares and sums -/\n")
     for opn, modes in READ_OPS.items():
         for mode, op in modes.items():
             eff = READ[opn]
@@ -100,20 +104,20 @@ def gen_read():
                 e = {k_: v.replace("V", V) for k_, v in eff.items()}
                 rule(f"{opn}Imm", f"{opn} #v", op, 2, "",
                      some(pc="pc + 1 + 1", bus=V, port="port.tick.tick", ticks=".R, .R", **e),
-                     facts=", Cpu.cmpFlags")
+                     facts=", Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS")
             elif mode == "zp":
                 V = f"ram[{B1}.toNat]!"
                 e = {k_: v.replace("V", V) for k_, v in eff.items()}
                 rule(f"{opn}Zp", f"{opn} zp", op, 2, "",
                      some(pc="pc + 1 + 1", bus=V, port=P3, ticks=".R, .R, .R", **e),
-                     facts=", Cpu.cmpFlags, zp_lt, zp_idx")
+                     facts=", Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx")
             else:
                 A = addr_of(mode)
                 V = f"Mem.rval k {A} ram {B2} {P3}"
                 e = {k_: v.replace("V", V) for k_, v in eff.items()}
                 hyps = f"\n    (hr : Mem.canRead {A} port)"
                 pre = "  have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))"
-                facts = ", Cpu.cmpFlags, h3"
+                facts = ", Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3"
                 if mode != "abs":
                     hyps += f"\n    (hnc : {A} &&& 0xFF00 = {ABS} &&& 0xFF00)"
                     facts += ", hnc"

@@ -152,6 +152,51 @@ theorem Cpu.cmpFlags_Z (ps r v : UInt8) :
   all_goals first | bv_decide | (simp_all; done) | (exfalso; simp_all; done)
 
 theorem PSFlags.zero_ne : (0 = PSFlags.zero) = False := by decide
+theorem PSFlags.negative_ne : (0 = PSFlags.negative) = False := by decide
+theorem PSFlags.carry_ne : (0 = PSFlags.carry) = False := by decide
+
+/-- After a compare, N is the top bit of the difference. Not in `step_rules`' own set: hand
+it over where a branch on N follows a compare. -/
+theorem Cpu.cmpFlags_N (ps r v : UInt8) :
+    Cpu.cmpFlags ps r v &&& PSFlags.negative = if (r - v) &&& 0x80 = 0x80 then PSFlags.negative else 0 := by
+  simp only [Cpu.cmpFlags, PSFlags.zero, PSFlags.negative, PSFlags.carry, beq_iff_eq]
+  repeat' split
+  all_goals first | bv_decide | (simp_all; done) | (exfalso; simp_all; done)
+
+/-- After a load, N is the top bit of the value. -/
+theorem Cpu.znClear_N (ps v : UInt8) :
+    Cpu.znClear ps v &&& PSFlags.negative = if v &&& 0x80 = 0x80 then PSFlags.negative else 0 := by
+  simp only [Cpu.znClear, Cpu.zn, PSFlags.zero, PSFlags.negative, beq_iff_eq, bne_iff_ne, ne_eq]
+  repeat' split
+  all_goals first | bv_decide | (simp_all; done) | (exfalso; simp_all; done)
+
+/-- The accumulator after `adc` of `v` (and after `sbc` of `v ^^^ 0xFF`). -/
+def Cpu.adcA (ps a v : UInt8) : UInt8 :=
+  (a.toUInt16 + v.toUInt16 + (ps &&& PSFlags.carry).toUInt16).toUInt8
+
+/-- The status byte after `adc` of `v`. -/
+def Cpu.adcPS (ps a v : UInt8) : UInt8 :=
+  let result : UInt16 := a.toUInt16 + v.toUInt16 + (ps &&& PSFlags.carry).toUInt16
+  let r := result.toUInt8
+  let p := ps &&& ~~~(PSFlags.carry ||| PSFlags.negative ||| PSFlags.overflow ||| PSFlags.zero)
+  let p := if ~~~(a ^^^ v) &&& (a ^^^ r) &&& 0x80 != 0 then p ||| PSFlags.overflow else p
+  let p := if result > 0xFF then p ||| PSFlags.carry else p
+  Cpu.zn p r
+
+@[simp] theorem Cpu.adcPS_I (ps a v : UInt8) : Cpu.adcPS ps a v &&& PSFlags.interrupt = ps &&& PSFlags.interrupt := by
+  simp only [Cpu.adcPS, Cpu.zn_I]
+  simp only [PSFlags.interrupt, PSFlags.zero, PSFlags.negative, PSFlags.carry, PSFlags.overflow]
+  repeat' split
+  all_goals bv_decide
+
+/-- After `adc` the carry says whether the sum passed 255. -/
+theorem Cpu.adcPS_C (ps a v : UInt8) :
+    Cpu.adcPS ps a v &&& PSFlags.carry =
+      if a.toUInt16 + v.toUInt16 + (ps &&& PSFlags.carry).toUInt16 > 0xFF then PSFlags.carry else 0 := by
+  simp only [Cpu.adcPS, Cpu.zn_C]
+  simp only [PSFlags.zero, PSFlags.negative, PSFlags.carry, PSFlags.overflow]
+  repeat' split
+  all_goals bv_decide
 
 /-- The status byte after a shift that moved `out ≠ 0` into the carry and left `r`. -/
 def shiftPS (ps out r : UInt8) : UInt8 :=

@@ -152,6 +152,51 @@ theorem Cpu.cmpFlags_Z (ps r v : UInt8) :
   all_goals first | bv_decide | (simp_all; done) | (exfalso; simp_all; done)
 
 theorem PSFlags.zero_ne : (0 = PSFlags.zero) = False := by decide
+theorem PSFlags.negative_ne : (0 = PSFlags.negative) = False := by decide
+theorem PSFlags.carry_ne : (0 = PSFlags.carry) = False := by decide
+
+/-- After a compare, N is the top bit of the difference. Not in `step_rules`' own set: hand
+it over where a branch on N follows a compare. -/
+theorem Cpu.cmpFlags_N (ps r v : UInt8) :
+    Cpu.cmpFlags ps r v &&& PSFlags.negative = if (r - v) &&& 0x80 = 0x80 then PSFlags.negative else 0 := by
+  simp only [Cpu.cmpFlags, PSFlags.zero, PSFlags.negative, PSFlags.carry, beq_iff_eq]
+  repeat' split
+  all_goals first | bv_decide | (simp_all; done) | (exfalso; simp_all; done)
+
+/-- After a load, N is the top bit of the value. -/
+theorem Cpu.znClear_N (ps v : UInt8) :
+    Cpu.znClear ps v &&& PSFlags.negative = if v &&& 0x80 = 0x80 then PSFlags.negative else 0 := by
+  simp only [Cpu.znClear, Cpu.zn, PSFlags.zero, PSFlags.negative, beq_iff_eq, bne_iff_ne, ne_eq]
+  repeat' split
+  all_goals first | bv_decide | (simp_all; done) | (exfalso; simp_all; done)
+
+/-- The accumulator after `adc` of `v` (and after `sbc` of `v ^^^ 0xFF`). -/
+def Cpu.adcA (ps a v : UInt8) : UInt8 :=
+  (a.toUInt16 + v.toUInt16 + (ps &&& PSFlags.carry).toUInt16).toUInt8
+
+/-- The status byte after `adc` of `v`. -/
+def Cpu.adcPS (ps a v : UInt8) : UInt8 :=
+  let result : UInt16 := a.toUInt16 + v.toUInt16 + (ps &&& PSFlags.carry).toUInt16
+  let r := result.toUInt8
+  let p := ps &&& ~~~(PSFlags.carry ||| PSFlags.negative ||| PSFlags.overflow ||| PSFlags.zero)
+  let p := if ~~~(a ^^^ v) &&& (a ^^^ r) &&& 0x80 != 0 then p ||| PSFlags.overflow else p
+  let p := if result > 0xFF then p ||| PSFlags.carry else p
+  Cpu.zn p r
+
+@[simp] theorem Cpu.adcPS_I (ps a v : UInt8) : Cpu.adcPS ps a v &&& PSFlags.interrupt = ps &&& PSFlags.interrupt := by
+  simp only [Cpu.adcPS, Cpu.zn_I]
+  simp only [PSFlags.interrupt, PSFlags.zero, PSFlags.negative, PSFlags.carry, PSFlags.overflow]
+  repeat' split
+  all_goals bv_decide
+
+/-- After `adc` the carry says whether the sum passed 255. -/
+theorem Cpu.adcPS_C (ps a v : UInt8) :
+    Cpu.adcPS ps a v &&& PSFlags.carry =
+      if a.toUInt16 + v.toUInt16 + (ps &&& PSFlags.carry).toUInt16 > 0xFF then PSFlags.carry else 0 := by
+  simp only [Cpu.adcPS, Cpu.zn_C]
+  simp only [PSFlags.zero, PSFlags.negative, PSFlags.carry, PSFlags.overflow]
+  repeat' split
+  all_goals bv_decide
 
 /-- The status byte after a shift that moved `out ≠ 0` into the carry and left `r`. -/
 def shiftPS (ps out r : UInt8) : UInt8 :=
@@ -340,7 +385,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
         (port.tick.tick) (hw.run [.R, .R])) := by
   op_rule [hop, h0, h1, hI, lsrPS, aslPS, rolPS, rolVal, rorPS, rorVal]
 
-/-! ## Loads, logic and compares -/
+/-! ## Loads, logic, compares and sums -/
 
 /-- `lda #v` -/
 @[nes_rule] theorem Rule.ldaImm (hop : busByte ram k pc = 0xa9) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -348,7 +393,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B ((busByte ram k (pc + 1))) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps ((busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
         (port.tick.tick) (hw.run [.R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
 
 /-- `lda zp` -/
 @[nes_rule] theorem Rule.ldaZp (hop : busByte ram k pc = 0xa5) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -356,7 +401,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (ram[(busByte ram k (pc + 1)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
         (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, zp_lt, zp_idx]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
 
 /-- `lda abs` -/
 @[nes_rule] theorem Rule.ldaAbs (hop : busByte ram k pc = 0xad) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -366,7 +411,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
 
 /-- `lda abs,x` -/
 @[nes_rule] theorem Rule.ldaAbsX (hop : busByte ram k pc = 0xbd) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -377,7 +422,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `lda abs,y` -/
 @[nes_rule] theorem Rule.ldaAbsY (hop : busByte ram k pc = 0xb9) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -388,7 +433,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `ldx #v` -/
 @[nes_rule] theorem Rule.ldxImm (hop : busByte ram k pc = 0xa2) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -396,7 +441,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) ((busByte ram k (pc + 1))) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps ((busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
         (port.tick.tick) (hw.run [.R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
 
 /-- `ldx zp` -/
 @[nes_rule] theorem Rule.ldxZp (hop : busByte ram k pc = 0xa6) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -404,7 +449,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) (ram[(busByte ram k (pc + 1)).toNat]!) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
         (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, zp_lt, zp_idx]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
 
 /-- `ldx abs` -/
 @[nes_rule] theorem Rule.ldxAbs (hop : busByte ram k pc = 0xae) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -414,7 +459,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
 
 /-- `ldx abs,y` -/
 @[nes_rule] theorem Rule.ldxAbsY (hop : busByte ram k pc = 0xbe) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -425,7 +470,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `ldy #v` -/
 @[nes_rule] theorem Rule.ldyImm (hop : busByte ram k pc = 0xa0) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -433,7 +478,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) (x) ((busByte ram k (pc + 1))) (sp) (pc + 1 + 1) (Cpu.znClear ps ((busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
         (port.tick.tick) (hw.run [.R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
 
 /-- `ldy zp` -/
 @[nes_rule] theorem Rule.ldyZp (hop : busByte ram k pc = 0xa4) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -441,7 +486,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) (x) (ram[(busByte ram k (pc + 1)).toNat]!) (sp) (pc + 1 + 1) (Cpu.znClear ps (ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
         (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, zp_lt, zp_idx]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
 
 /-- `ldy abs` -/
 @[nes_rule] theorem Rule.ldyAbs (hop : busByte ram k pc = 0xac) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -451,7 +496,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a) (x) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
 
 /-- `ldy abs,x` -/
 @[nes_rule] theorem Rule.ldyAbsX (hop : busByte ram k pc = 0xbc) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -462,7 +507,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a) (x) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `ora #v` -/
 @[nes_rule] theorem Rule.oraImm (hop : busByte ram k pc = 0x09) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -470,7 +515,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a ||| (busByte ram k (pc + 1))) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ||| (busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
         (port.tick.tick) (hw.run [.R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
 
 /-- `ora zp` -/
 @[nes_rule] theorem Rule.oraZp (hop : busByte ram k pc = 0x05) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -478,7 +523,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a ||| ram[(busByte ram k (pc + 1)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ||| ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
         (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, zp_lt, zp_idx]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
 
 /-- `ora abs` -/
 @[nes_rule] theorem Rule.oraAbs (hop : busByte ram k pc = 0x0d) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -488,7 +533,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a ||| Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (a ||| Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
 
 /-- `ora abs,x` -/
 @[nes_rule] theorem Rule.oraAbsX (hop : busByte ram k pc = 0x1d) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -499,7 +544,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a ||| Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (a ||| Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `ora abs,y` -/
 @[nes_rule] theorem Rule.oraAbsY (hop : busByte ram k pc = 0x19) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -510,7 +555,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a ||| Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (a ||| Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `and #v` -/
 @[nes_rule] theorem Rule.andImm (hop : busByte ram k pc = 0x29) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -518,7 +563,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a &&& (busByte ram k (pc + 1))) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a &&& (busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
         (port.tick.tick) (hw.run [.R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
 
 /-- `and zp` -/
 @[nes_rule] theorem Rule.andZp (hop : busByte ram k pc = 0x25) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -526,7 +571,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a &&& ram[(busByte ram k (pc + 1)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a &&& ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
         (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, zp_lt, zp_idx]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
 
 /-- `and abs` -/
 @[nes_rule] theorem Rule.andAbs (hop : busByte ram k pc = 0x2d) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -536,7 +581,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a &&& Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (a &&& Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
 
 /-- `and abs,x` -/
 @[nes_rule] theorem Rule.andAbsX (hop : busByte ram k pc = 0x3d) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -547,7 +592,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a &&& Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (a &&& Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `and abs,y` -/
 @[nes_rule] theorem Rule.andAbsY (hop : busByte ram k pc = 0x39) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -558,7 +603,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a &&& Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (a &&& Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `eor #v` -/
 @[nes_rule] theorem Rule.eorImm (hop : busByte ram k pc = 0x49) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -566,7 +611,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a ^^^ (busByte ram k (pc + 1))) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ^^^ (busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
         (port.tick.tick) (hw.run [.R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
 
 /-- `eor zp` -/
 @[nes_rule] theorem Rule.eorZp (hop : busByte ram k pc = 0x45) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -574,7 +619,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a ^^^ ram[(busByte ram k (pc + 1)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ^^^ ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
         (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, zp_lt, zp_idx]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
 
 /-- `eor abs` -/
 @[nes_rule] theorem Rule.eorAbs (hop : busByte ram k pc = 0x4d) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -584,7 +629,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a ^^^ Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (a ^^^ Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
 
 /-- `eor abs,x` -/
 @[nes_rule] theorem Rule.eorAbsX (hop : busByte ram k pc = 0x5d) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -595,7 +640,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a ^^^ Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (a ^^^ Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `eor abs,y` -/
 @[nes_rule] theorem Rule.eorAbsY (hop : busByte ram k pc = 0x59) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -606,7 +651,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a ^^^ Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.znClear ps (a ^^^ Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `cmp #v` -/
 @[nes_rule] theorem Rule.cmpImm (hop : busByte ram k pc = 0xc9) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -614,7 +659,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) (x) (y) (sp) (pc + 1 + 1) (Cpu.cmpFlags ps a ((busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
         (port.tick.tick) (hw.run [.R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
 
 /-- `cmp zp` -/
 @[nes_rule] theorem Rule.cmpZp (hop : busByte ram k pc = 0xc5) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -622,7 +667,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) (x) (y) (sp) (pc + 1 + 1) (Cpu.cmpFlags ps a (ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
         (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, zp_lt, zp_idx]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
 
 /-- `cmp abs` -/
 @[nes_rule] theorem Rule.cmpAbs (hop : busByte ram k pc = 0xcd) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -632,7 +677,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.cmpFlags ps a (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
 
 /-- `cmp abs,x` -/
 @[nes_rule] theorem Rule.cmpAbsX (hop : busByte ram k pc = 0xdd) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -643,7 +688,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.cmpFlags ps a (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `cmp abs,y` -/
 @[nes_rule] theorem Rule.cmpAbsY (hop : busByte ram k pc = 0xd9) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -654,7 +699,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.cmpFlags ps a (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16)])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3, hnc]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-- `cpx #v` -/
 @[nes_rule] theorem Rule.cpxImm (hop : busByte ram k pc = 0xe0) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -662,7 +707,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) (x) (y) (sp) (pc + 1 + 1) (Cpu.cmpFlags ps x ((busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
         (port.tick.tick) (hw.run [.R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
 
 /-- `cpx zp` -/
 @[nes_rule] theorem Rule.cpxZp (hop : busByte ram k pc = 0xe4) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -670,7 +715,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) (x) (y) (sp) (pc + 1 + 1) (Cpu.cmpFlags ps x (ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
         (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, zp_lt, zp_idx]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
 
 /-- `cpx abs` -/
 @[nes_rule] theorem Rule.cpxAbs (hop : busByte ram k pc = 0xec) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -680,7 +725,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.cmpFlags ps x (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
 
 /-- `cpy #v` -/
 @[nes_rule] theorem Rule.cpyImm (hop : busByte ram k pc = 0xc0) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -688,7 +733,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) (x) (y) (sp) (pc + 1 + 1) (Cpu.cmpFlags ps y ((busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
         (port.tick.tick) (hw.run [.R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
 
 /-- `cpy zp` -/
 @[nes_rule] theorem Rule.cpyZp (hop : busByte ram k pc = 0xc4) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
@@ -696,7 +741,7 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
     (B a x y sp pc ps ram bus port hw).step k =
       some (B (a) (x) (y) (sp) (pc + 1 + 1) (Cpu.cmpFlags ps y (ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
         (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
-  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, zp_lt, zp_idx]
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
 
 /-- `cpy abs` -/
 @[nes_rule] theorem Rule.cpyAbs (hop : busByte ram k pc = 0xcc) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
@@ -706,7 +751,103 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
       some (B (a) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.cmpFlags ps y (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
         (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
   have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
-  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, h3]
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
+
+/-- `adc #v` -/
+@[nes_rule] theorem Rule.adcImm (hop : busByte ram k pc = 0x69) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a ((busByte ram k (pc + 1)))) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a ((busByte ram k (pc + 1)))) (ram) ((busByte ram k (pc + 1)))
+        (port.tick.tick) (hw.run [.R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
+
+/-- `adc zp` -/
+@[nes_rule] theorem Rule.adcZp (hop : busByte ram k pc = 0x65) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a (ram[(busByte ram k (pc + 1)).toNat]!)) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a (ram[(busByte ram k (pc + 1)).toNat]!)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
+        (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
+
+/-- `adc abs` -/
+@[nes_rule] theorem Rule.adcAbs (hop : busByte ram k pc = 0x6d) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
+    (hr : Mem.canRead (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) port)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.adcPS ps a (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
+        (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
+  have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
+
+/-- `adc abs,x` -/
+@[nes_rule] theorem Rule.adcAbsX (hop : busByte ram k pc = 0x7d) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
+    (hr : Mem.canRead ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) port)
+    (hnc : ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) &&& 0xFF00 = (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) &&& 0xFF00)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.adcPS ps a (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
+        (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16)])) := by
+  have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
+
+/-- `adc abs,y` -/
+@[nes_rule] theorem Rule.adcAbsY (hop : busByte ram k pc = 0x79) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
+    (hr : Mem.canRead ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) port)
+    (hnc : ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) &&& 0xFF00 = (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) &&& 0xFF00)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.adcPS ps a (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
+        (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16)])) := by
+  have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
+
+/-- `sbc #v` -/
+@[nes_rule] theorem Rule.sbcImm (hop : busByte ram k pc = 0xe9) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a (((busByte ram k (pc + 1))) ^^^ 0xFF)) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a (((busByte ram k (pc + 1))) ^^^ 0xFF)) (ram) ((busByte ram k (pc + 1)))
+        (port.tick.tick) (hw.run [.R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS]
+
+/-- `sbc zp` -/
+@[nes_rule] theorem Rule.sbcZp (hop : busByte ram k pc = 0xe5) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a ((ram[(busByte ram k (pc + 1)).toNat]!) ^^^ 0xFF)) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a ((ram[(busByte ram k (pc + 1)).toNat]!) ^^^ 0xFF)) (ram) (ram[(busByte ram k (pc + 1)).toNat]!)
+        (port.tick.tick.tick) (hw.run [.R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx]
+
+/-- `sbc abs` -/
+@[nes_rule] theorem Rule.sbcAbs (hop : busByte ram k pc = 0xed) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
+    (hr : Mem.canRead (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) port)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a ((Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) ^^^ 0xFF)) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.adcPS ps a ((Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) ^^^ 0xFF)) (ram) (Mem.rval k (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
+        (Mem.rport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1)))])) := by
+  have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3]
+
+/-- `sbc abs,x` -/
+@[nes_rule] theorem Rule.sbcAbsX (hop : busByte ram k pc = 0xfd) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
+    (hr : Mem.canRead ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) port)
+    (hnc : ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) &&& 0xFF00 = (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) &&& 0xFF00)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a ((Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) ^^^ 0xFF)) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.adcPS ps a ((Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) ^^^ 0xFF)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
+        (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + x.toUInt16)])) := by
+  have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
+
+/-- `sbc abs,y` -/
+@[nes_rule] theorem Rule.sbcAbsY (hop : busByte ram k pc = 0xf9) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000) (h2 : pc + 1 + 1 ≥ 0x8000)
+    (hr : Mem.canRead ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) port)
+    (hnc : ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) &&& 0xFF00 = (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) &&& 0xFF00)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a ((Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) ^^^ 0xFF)) (x) (y) (sp) (pc + 1 + 1 + 1) (Cpu.adcPS ps a ((Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) ^^^ 0xFF)) (ram) (Mem.rval k ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) ram (busByte ram k (pc + 1 + 1)) port.tick.tick.tick)
+        (Mem.rport ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16) (busByte ram k (pc + 1 + 1)) port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.rtick ((absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) + y.toUInt16)])) := by
+  have h3 := Mem.canRead_tick (Mem.canRead_tick (Mem.canRead_tick hr))
+  op_rule [hop, h0, h1, h2, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, h3, hnc]
 
 /-! ## Stores -/
 
@@ -1055,7 +1196,7 @@ macro "step_rules" "[" fs:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
     foldAdd8, foldSub8, foldAnd8, foldOr8, foldShl8, foldShr8, foldToNat8,
     UInt16.reduceLE, UInt16.reduceLT, UInt16.reduceGE, reduceToUInt16, reduceToUInt8, reduceEqU16, reduceEqU8,
     Nat.reduceAdd, Nat.reduceSub, Nat.reduceMul, Nat.reduceMod, Nat.reduceLT, Nat.reduceLeDiff,
-    Cpu.znClear_I, Cpu.zn_I, shiftPS_I, Cpu.cmpFlags_I, Cpu.cmpFlags_Z, PSFlags.zero_ne, lsrPS, aslPS, rolPS, rorPS, Port.tick, Port.strobe, Port.read, Trail.run_run, relTarget, absAddr,
+    Cpu.znClear_I, Cpu.zn_I, shiftPS_I, Cpu.cmpFlags_I, Cpu.adcPS_I, Cpu.cmpFlags_Z, PSFlags.zero_ne, lsrPS, aslPS, rolPS, rorPS, Port.tick, Port.strobe, Port.read, Trail.run_run, relTarget, absAddr,
     Mem.canRead_ram, Mem.canRead_rom, Mem.canRead_4016, Mem.canRead_4017, Mem.canWrite_ram, Mem.canWrite_4016, Mem.rval, Mem.rport, Mem.rtick, Mem.wram, Mem.wport, Mem.wtick, rtsAddr,
     ne_eq, not_false_eq_true, true_or, or_true, or_false, false_or, and_true, true_and, ge_iff_le,
     ite_true, ite_false, reduceCtorEq,
