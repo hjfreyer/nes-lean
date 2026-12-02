@@ -21,7 +21,13 @@ The rule for when an NMI may arrive is deliberately generous; what it does rule 
 * an NMI when NMIs have been off for more than two instructions and no such write
   happened since the last NMI.
 
-An IRQ may arrive whenever the I flag is clear before or after the instruction. -/
+An IRQ may arrive whenever the I flag is clear before or after the instruction.
+
+Not yet proved: that the console's runs are runs of this machine. One corner is known to
+need care when that is done. The first rule above is right for a store, whose write is
+its last bus cycle. A read-modify-write instruction aimed at the control register writes
+twice, and its first write could turn NMIs on early enough for an NMI directly after
+it. No game should do that, but the rule as written does not allow for it. -/
 
 namespace NES
 
