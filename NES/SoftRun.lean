@@ -248,7 +248,8 @@ theorem Prog.run_soft {α} (rom : ByteArray) (p : Prog α) : ∀ (s : Soft) (Q :
           (addr ≥ 0x8000 → x = rom[(addr.toNat - 0x8000) % rom.size]!))⌝⦄ (f x).run
         ⦃⇓ a c => ⌜∃ s', Q a s' ∧ s'.On rom c⌝⦄ := by
       intro x c hc
-      refine ih x s.touch Q (fun a s' h => hQ a s' ?_) c hc.1
+      have hon : (s.look addr).On rom c := hc.1
+      refine ih x (s.look addr) Q (fun a s' h => hQ a s' ?_) c hon
       simp only [Prog.soft]
       split
       · rename_i hm

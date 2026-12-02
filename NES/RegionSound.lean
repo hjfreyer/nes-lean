@@ -13,7 +13,10 @@ namespace NES
 theorem Soft.Step.nmis_le {rom : ByteArray} {s u : Soft} (h : Soft.Step rom s u) : s.nmis ≤ u.nmis := by
   cases h with
   | instr hs => exact Nat.le_of_eq (Prog.soft_frame rom _ _ _ _ _ hs).2.2.1.symm
-  | nmi _ hs => exact Nat.le_succ_of_le (Nat.le_of_eq (Prog.soft_frame rom _ _ _ _ _ hs).2.2.1.symm)
+  | nmi _ hs =>
+    show s.nmis ≤ _ + _
+    rw [(Prog.soft_frame rom _ _ _ _ _ hs).2.2.1]
+    exact Nat.le_add_right _ _
   | irq _ hs => exact Nat.le_of_eq (Prog.soft_frame rom _ _ _ _ _ hs).2.2.1.symm
 
 theorem Soft.Step.nmis_eq {rom : ByteArray} {s u : Soft} (h : Soft.Step rom s u) (hp : s.pend = false)
@@ -140,9 +143,9 @@ theorem Summary.apply_sound {U : Summary} {A : Abs} {rr c u : Soft} (hA : A.hold
   have key := Summary.apply_fold U.exit A hX.cells hA.cells 2048 (Nat.le_refl _)
     { A with a := U.exit.a, x := U.exit.x, y := U.exit.y, sp := U.exit.sp, pc := U.exit.pc, ps := U.exit.ps,
              psU := U.exit.psU, nmiOn := U.exit.nmiOn, armed := U.exit.armed, hot := U.exit.hot, age := none,
-             pend := U.exit.pend, late := U.exit.late }
+             pend := U.exit.pend, late := U.exit.late, polled := U.exit.polled }
     hA.wf (fun i h1 h2 => absurd h2 (by omega)) (fun i _ => ⟨rfl, rfl, rfl⟩)
-  obtain ⟨hw, ⟨s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14⟩, hc⟩ := key
+  obtain ⟨hw, ⟨s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15⟩, hc⟩ := key
   unfold Summary.apply
   exact {
     pc := hX.pc.trans s5.symm, sp := hX.sp.trans s4.symm
@@ -157,7 +160,9 @@ theorem Summary.apply_sound {U : Summary} {A : Abs} {rr c u : Soft} (hA : A.hold
     nmis := by rw [s12]; exact Nat.le_trans hA.nmis hn
     pend := fun hp => by rw [s13]; exact hX.pend hp
     irq := hX.irq
-    late := fun hl => by rw [s14]; exact hX.late hl }
+    late := fun hl => by rw [s14]; exact hX.late hl
+    polled := fun hb => by rw [s15] at hb; exact hX.polled hb
+    dmc := hX.dmc }
 
 /-! ## One region -/
 
@@ -262,9 +267,9 @@ theorem Region.At.step {R : Region} {nodes exits : List Abs} {fuel : Nat}
 theorem Summary.applies_holds {U : Summary} {A : Abs} {rr c : Soft} (hE : U.entry.sub U.entry = true)
     (h0 : U.entry.nmisMin = 0) (h : U.applies A = true) (hA : A.holds rr c) : U.entry.holds c c := by
   simp only [Abs.sub, Bool.and_eq_true, beq_iff_eq] at hE
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hsr⟩, hst⟩, hsm⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := hE
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hsr⟩, hst⟩, hsm⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := hE
   simp only [Summary.applies, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpc, hsp⟩, hnmiOn⟩, harmed⟩, hhot⟩, hpend⟩, hage⟩, ha⟩, hx⟩, hy⟩, hu⟩, hps⟩, hcells⟩, hlate⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpc, hsp⟩, hnmiOn⟩, harmed⟩, hhot⟩, hpend⟩, hage⟩, ha⟩, hx⟩, hy⟩, hu⟩, hps⟩, hcells⟩, hlate⟩, hpoll⟩ := h
   have hApS := hA.ps
   exact {
     pc := hA.pc.trans hpc, sp := hA.sp.trans hsp
@@ -297,7 +302,9 @@ theorem Summary.applies_holds {U : Summary} {A : Abs} {rr c : Soft} (hE : U.entr
     late := fun hl => by
       have := hA.late hl
       rw [this] at hlate
-      simpa using hlate }
+      simpa using hlate
+    polled := fun hb => by rw [← hpoll] at hb; exact hA.polled hb
+    dmc := hA.dmc }
 
 /-- Inside a summary's region no interrupt can be taken and the kept bytes are as they
 were on entry. -/

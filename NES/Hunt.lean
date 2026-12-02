@@ -53,6 +53,7 @@ def Abs.ofSoft (s : Soft) : Abs where
   nmisMin := s.nmis
   pend := s.pend
   late := s.late
+  polled := s.polled
 
 theorem Abs.cellOk_known {A : Abs} {rr s : Soft} {i : Nat} (ht : A.tag[i]! = 0) (hr : s.ram[i]! = A.ram[i]!) :
     A.cellOk rr s i := by
@@ -60,11 +61,11 @@ theorem Abs.cellOk_known {A : Abs} {rr s : Soft} {i : Nat} (ht : A.tag[i]! = 0) 
   rw [ht]
   simpa using hr
 
-theorem Abs.ofSoft_holds (s rr : Soft) (h1 : s.ram.size = 2048) (h2 : s.irqOk = false) :
+theorem Abs.ofSoft_holds (s rr : Soft) (h1 : s.ram.size = 2048) (h2 : s.irqOk = false) (h3 : s.dmc = false) :
     (Abs.ofSoft s).holds rr s :=
   ⟨rfl, rfl, by simp [Abs.ofSoft, AV.has], by simp [Abs.ofSoft, AV.has], by simp [Abs.ofSoft, AV.has],
    by simp [Abs.ofSoft], fun i hi => Abs.cellOk_known (A := Abs.ofSoft s) (Abs.noTags_get i hi) rfl, h1, h1, Abs.noTags_size,
-   Abs.noSets_size, rfl, rfl, rfl, fun n hn => by simp [Abs.ofSoft] at hn, Nat.le_refl _, id, h2, id⟩
+   Abs.noSets_size, rfl, rfl, rfl, fun n hn => by simp [Abs.ofSoft] at hn, Nat.le_refl _, id, h2, id, id, h3⟩
 
 /-- What to show about a game in its frame loop. -/
 structure Hunt where
@@ -101,16 +102,19 @@ def cands (rom : ByteArray) (H : Hunt) (F : Abs) : List (Summary × List Abs) :=
   Region.findSums H.policy H.routines H.keep H.fuel
     { rom := rom, ok := H.ok, stop := H.stopOf F, limit := H.limit } F 16 []
 
-/-- Search, then check everything the search found. -/
+/-- Search, then check everything the search found. The chain is two links longer than the
+limit: the first NMI may be one the machine does not count, and the last link is past the
+limit. -/
 def check (rom : ByteArray) (H : Hunt) (F : Abs) : Bool :=
   let cands := H.cands rom F
   (cands.all fun p => p.1.keep == H.keep && p.1.check rom p.2 H.fuel) &&
   Region.chain rom H.ok H.limit (cands.map (·.1)) H.stopOf (Region.find H.policy H.routines H.fuel) H.fuel
-    (H.limit + 2) F
+    (H.limit + 3) F
 
 /-- If the check passes from the state that stands for `s0`, then in every state the
 machine reaches from `s0` within the limit on NMIs, the wanted bytes hold their values. -/
 theorem sound (rom : ByteArray) (H : Hunt) {s0 : Soft} (hs : s0.ram.size = 2048) (hi : s0.irqOk = false)
+    (hd : s0.dmc = false)
     (h : H.check rom (Abs.ofSoft s0) = true) :
     ∀ t, Soft.Reach rom s0 t → t.nmis ≤ H.limit → ∀ p ∈ H.want, p.1 < 2048 → t.ram[p.1]! = p.2 := by
   simp only [check, Bool.and_eq_true] at h
@@ -122,7 +126,7 @@ theorem sound (rom : ByteArray) (H : Hunt) {s0 : Soft} (hs : s0.ram.size = 2048)
     simp only [Bool.and_eq_true, beq_iff_eq] at this
     exact ⟨this.1, Summary.check_valid this.2⟩
   refine Region.chain_reach hchain (fun U hU => (hmem U hU).2)
-    (fun t => ∀ p ∈ H.want, p.1 < 2048 → t.ram[p.1]! = p.2) ?_ ?_ (Abs.ofSoft_holds s0 s0 hs hi)
+    (fun t => ∀ p ∈ H.want, p.1 < 2048 → t.ram[p.1]! = p.2) ?_ ?_ (Abs.ofSoft_holds s0 s0 hs hi hd)
   · intro A rr t hok hA hlim p hp hlt
     simp only [ok, Bool.or_eq_true, decide_eq_true_eq] at hok
     rcases hok with hok | hok

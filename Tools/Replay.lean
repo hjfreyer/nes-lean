@@ -252,7 +252,7 @@ def softFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) :
   let mut F : Abs := {
     a := ⟨s.regs.a, none⟩, x := ⟨s.regs.x, none⟩, y := ⟨s.regs.y, none⟩, sp := s.regs.sp, pc := s.regs.pc,
     ps := s.regs.ps, ram := s.ram, tag := ByteArray.mk (Array.replicate 2048 0), small := Array.replicate 2048 {},
-    nmiOn := s.hw.ppu.control.nmiOnVerticalBlank, armed := true, hot := 2, pend := true }
+    nmiOn := s.hw.ppu.control.nmiOnVerticalBlank, armed := true, hot := 2, pend := true, polled := true }
   IO.println s!"start: {F.describe}"
   let routines : List UInt16 := [0x8E5C, 0xF2D0]
   let pol : Policy := { Policy.careful with relax := Abs.forget [0x7A7, 0x7A8, 0x7A9, 0x7AA, 0x7AB, 0x7AC, 0x7AD, 0x777] }
@@ -360,7 +360,7 @@ def huntFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) :
     s := s'
     rest := r
   let s0 : Soft := { regs := s.regs, ram := s.ram, nmiOn := s.hw.ppu.control.nmiOnVerticalBlank, armed := true,
-                     hot := 2, pend := true }
+                     hot := 2, pend := true, polled := true }
   let H : Hunt := {
     limit := count, want := [(0x75F, 0), (0x75C, 0)], idle := s.regs.pc, clock := 0x09
     routines := [0x8E5C, 0xF2D0], forget := [0x7A7, 0x7A8, 0x7A9, 0x7AA, 0x7AB, 0x7AC, 0x7AD, 0x777] }

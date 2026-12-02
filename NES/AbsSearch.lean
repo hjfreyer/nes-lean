@@ -15,7 +15,7 @@ def Abs.sameStack (A B : Abs) : Bool :=
 /-- The two are at the same place with the same stack. -/
 def Abs.alike (A B : Abs) : Bool :=
   A.pc == B.pc && A.sp == B.sp && A.nmiOn == B.nmiOn && A.armed == B.armed && A.hot == B.hot && A.pend == B.pend &&
-  A.late == B.late && A.sameStack B
+  A.late == B.late && A.polled == B.polled && A.sameStack B
 
 /-- May two states at the same place be joined? Only if that loses little: the same
 flags, index registers and stack, and at most `n` bytes of RAM known in both and
@@ -41,10 +41,15 @@ def Policy.careful : Policy where
 def Abs.forget (cells : List Nat) (A : Abs) : Abs :=
   if A.pend then cells.foldl (fun A i => { A with tag := A.tag.set! i 1 }) A else A
 
-/-- For a routine's summary: join whatever meets. -/
+/-- Is exactly one of the two accumulators a single known value? -/
+def Abs.oneKnownA (A B : Abs) : Bool := A.a.s.isSome != B.a.s.isSome
+
+/-- For a routine's summary: join whatever meets, except a state whose accumulator is
+known with one where it is not (a store of a known value to an audio register must stay
+a store of a known value). -/
 def Policy.loose : Policy where
-  merge := Abs.alike
-  near := Abs.alike
+  merge := fun A B => A.alike B && !A.oneKnownA B
+  near := fun A B => A.alike B && !A.oneKnownA B
 
 structure Search where
   nodes : List Abs := []
