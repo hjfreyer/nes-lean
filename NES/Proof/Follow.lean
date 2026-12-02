@@ -49,8 +49,6 @@ theorem padRead_ne (pressed : UInt8) (pad : Controller) :
   have : ∀ x : UInt8, x >>> 1 ||| 0x80 ≠ 0 := by intro x; bv_decide
   exact this _ h
 
-theorem Port.strobe_loud (p : Port) (v : UInt8) (h : p.Loud) : (p.strobe v).Loud := h
-
 theorem Port.strobe_marked (p : Port) (v : UInt8) (hl : p.Loud) (h : p.Marked) : (p.strobe v).Marked := by
   obtain ⟨h1, h2⟩ := hl
   unfold Port.strobe Port.Marked
@@ -73,10 +71,6 @@ theorem Port.tick_marked (p : Port) (hl : p.Loud) (h : p.Marked) : p.tick.Marked
   · exact h
   · exact h
   · exact Port.strobe_marked p _ hl h
-
-theorem Port.read_loud (p : Port) (addr : UInt16) (bus : UInt8) (h : p.Loud) : (p.read addr bus).2.Loud := by
-  unfold Port.read
-  split <;> exact h
 
 theorem Port.read_marked (p : Port) (addr : UInt16) (bus : UInt8) : (p.read addr bus).2.Marked := by
   unfold Port.read

@@ -1,8 +1,4 @@
----
-min_risk: high
----
-
-# Risk classification for `NES/Spec/` (the console model)
+# `NES/Spec/`: the console model
 
 This directory is the trusted part of nes-lean. It holds one complete model of the
 console's behaviour, written to be the closest match to Mesen and not to be convenient

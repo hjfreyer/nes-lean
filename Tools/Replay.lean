@@ -68,31 +68,6 @@ def trace (cart : Cartridge) (inputs : List Input) (skip count : Nat) : IO Unit 
     s := (liftHw Apu.endFrame s).2
     if s.ctl.pollCounter != polls then rest := rest.tail
 
-/-- Replay the movie up to frame `start - 1`, then run `count` frames in which the buttons of
-pad 1 in `mask` may be held or not, and report what is unknown after each. -/
-def partialFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) (mask : UInt8) (forkPc joinPc : UInt16) : IO UInt32 := do
-  let pw : PowerOn := {}
-  let mut s := Console.powerOn cart pw {} (inputs.headD {})
-  let mut rest := inputs.drop skip
-  for _ in [1:start] do
-    let (r, s') := Console.advance cart pw (if rest.isEmpty then [{}] else rest) s
-    s := s'
-    rest := r
-  let choices := subsets mask
-  let mut p : Partial := { c := s }
-  let t0 ← IO.monoMsNow
-  for f in [0:count] do
-    match Partial.frameAny choices forkPc joinPc p with
-    | none =>
-      IO.println s!"frame +{f}: stuck"
-      return 1
-    | some q =>
-      p := q
-      let unk := (List.range 0x800).filter fun i => p.m.ram[i]! != 0
-      IO.println s!"frame +{f}: level {p.c.ram[0x75F]!}/{p.c.ram[0x75C]!} unknown ram {unk} regs {p.m.a} {p.m.x} {p.m.y} {p.m.ps} {p.m.bus}, {(← IO.monoMsNow) - t0} ms"
-      (← IO.getStdout).flush
-  return 0
-
 /-- Run a program on the console and list the addresses it reads and writes. -/
 def runLog {α} : Prog α → Console → List UInt16 → List UInt16 → α × Console × List UInt16 × List UInt16
   | .done a, c, rs, ws => (a, c, rs, ws)
@@ -404,12 +379,6 @@ def main (args : List String) : IO UInt32 := do
     let some cart := Cartridge.ofINes file {}
       | IO.eprintln "not an iNES image of mapper 0"; return 1
     blindFrom cart inputs skip.toNat! start.toNat! count.toNat! (ws.map parseStretch)
-  | ["--partial", rom, movie, skip, start, count, mask, forkPc, joinPc] =>
-    let file ← IO.FS.readBinFile rom
-    let inputs := (parseFm2 (← IO.FS.readFile movie)).toList
-    let some cart := Cartridge.ofINes file {}
-      | IO.eprintln "not an iNES image of mapper 0"; return 1
-    partialFrom cart inputs skip.toNat! start.toNat! count.toNat! mask.toNat!.toUInt8 forkPc.toNat!.toUInt16 joinPc.toNat!.toUInt16
   | ["--trace", rom, movie, count, skip] =>
     let file ← IO.FS.readBinFile rom
     let inputs := (parseFm2 (← IO.FS.readFile movie)).toList

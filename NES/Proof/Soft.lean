@@ -90,9 +90,6 @@ def isStatus (addr : UInt16) : Bool := addr ≥ 0x2000 && addr < 0x4000 && addr 
 def look (s : Soft) (addr : UInt16) : Soft :=
   { s with late := s.armed, polled := s.polled || (isStatus addr && !s.armed) }
 
-theorem look_eq (s : Soft) (addr : UInt16) :
-    s.look addr = { s.touch with polled := s.polled || (isStatus addr && !s.armed) } := rfl
-
 /-- A write. Only RAM keeps it; a write to the PPU's control register is remembered for
 its NMI bit. -/
 def poke (s : Soft) (addr : UInt16) (v : UInt8) : Soft :=

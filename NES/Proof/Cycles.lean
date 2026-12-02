@@ -28,10 +28,6 @@ theorem latchBus_sees (k b) (x : UInt8) : ⦃Sees k b⦄ latchBus x ⦃⇓ _ => 
   mvcgen [latchBus]
   all_goals (simp_all +zetaDelta)
 
-theorem getOpenBus_sees (k b) : ⦃Sees k b⦄ getOpenBus ⦃⇓ o => ⌜o = b.bus⌝ ∧ Sees k b⦄ := by
-  mvcgen [getOpenBus]
-  all_goals (simp_all +zetaDelta)
-
 theorem Cpu.sampleHeld_sees (k b) : ⦃Sees k b⦄ Cpu.sampleHeld ⦃⇓ _ => Sees k b⦄ := by
   mvcgen [Cpu.sampleHeld]
   all_goals (simp_all +zetaDelta [PortOk]; split <;> simp_all)

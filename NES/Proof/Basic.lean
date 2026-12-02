@@ -13,7 +13,6 @@ theorem liftHw_apply {α} (f : M α) (s : Console) :
 
 namespace Console
 
-theorem play_nil (s : Console) : s.play [] = s := rfl
 theorem play_cons (s : Console) (b : UInt8) (r : List UInt8) :
     s.play (b :: r) = (runFrame { pad1 := b } s).play r := rfl
 

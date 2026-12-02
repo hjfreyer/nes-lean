@@ -204,10 +204,6 @@ theorem liftHw_idle {α} (k b) (f : M α) (a : α) (h : ∀ hw : Hw, hw.cpu.noDm
 
 theorem modCpu_apply (g : Cpu → Cpu) (h : Hw) : modCpu g h = ((), { h with cpu := g h.cpu }) := rfl
 
-theorem Cpu.pollNmi_idle (h : Hw) (hd : h.cpu.noDma) : Cpu.pollNmi h = (false, h) := by
-  have e : h.cpu.needNmi = false := hd.2.2.2.2.1
-  simp [Cpu.pollNmi, bind, StateT.bind, getCpu_apply, e, pure, StateT.pure]
-
 theorem Cpu.interruptDue_idle (h : Hw) (hd : h.cpu.noDma) : Cpu.interruptDue h = (false, h) := by
   obtain ⟨_, _, _, _, _, e1, _, e2⟩ := hd
   simp [Cpu.interruptDue, bind, StateT.bind, getCpu_apply, e1, e2, pure, StateT.pure]

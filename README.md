@@ -26,11 +26,11 @@ its verified code:
 
 - `NES/Spec/` is the model, and the only trusted part: one complete description of the
   console, the closest match to Mesen, and the thing the comparison below runs. A
-  theorem about a game is stated on it. See [`NES/Spec/RISK.md`](NES/Spec/RISK.md).
+  theorem about a game is stated on it. See [`NES/Spec/README.md`](NES/Spec/README.md).
 - `NES/Proof/` is everything for proving: machines that are easier to reason about, the
   theorems that carry a statement about one of them over to the model, and tools. Lean
   checks all of it, and the model imports none of it. See
-  [`NES/Proof/RISK.md`](NES/Proof/RISK.md).
+  [`NES/Proof/README.md`](NES/Proof/README.md).
 
 `import NES.Spec` gets the model alone, `import NES` both. `scripts/check_layering.py`
 checks the split and runs in CI.
@@ -64,7 +64,6 @@ for file:
 | `Abs.lean`, `AbsSearch.lean`, `Hunt.lean` | An analyser for that machine. It follows the code over sets of states (a few values per register, a tag per byte of RAM), summarises routines, and checks that a set of states is closed under the code. `AbsSearch.lean` is the search that proposes the sets; nothing is assumed of it. `Hunt.check` runs search and check for a game sitting in its frame loop; `Hunt.sound` says a passed check holds of every run. |
 | `Dep.lean`, `DepSound.lean`, `DepTable.lean` | Which registers and flags each opcode reads and writes, proved for every opcode (the table of proofs is written by `scripts/gen_dep.py`). The analyser uses it to run an instruction on a few register values and speak for all. |
 | `AbsSound.lean`, `RegionSound.lean` | The analyser is sound: one step, one state covering another, routine summaries, and chains of checked regions (`Region.chain_reach`). |
-| `Partial.lean` | An earlier approach (a console with unknown bits). Its soundness theorem is not proved and nothing depends on it any more. |
 
 ## What is modelled
 

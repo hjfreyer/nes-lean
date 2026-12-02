@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the rules of NES/Spec/RISK.md and NES/Proof/RISK.md that can be checked by
+"""Check the rules of NES/Spec/README.md and NES/Proof/README.md that can be checked by
 reading the source: the model imports nothing from the proofs and holds definitions
 only, and nothing is assumed without proof anywhere.
 
@@ -9,10 +9,6 @@ import pathlib, re, sys
 
 BANNED_ALL = ['sorry', 'axiom', 'opaque', 'unsafe', 'implemented_by', 'extern']
 BANNED_SPEC = BANNED_ALL + ['theorem', 'lemma', 'partial']
-
-# Known exceptions, to be removed and not added to. The partial-console stepper's
-# soundness was never proved, and nothing that is proved rests on it.
-KNOWN = {('NES/Proof/Partial.lean', 'sorry')}
 
 
 def code_lines(text):
@@ -31,8 +27,6 @@ def main():
             if spec and re.match(r'\s*import\s+NES\.Proof\b', line):
                 bad.append(f'{path}:{n}: the model imports a proof module')
             for word in (BANNED_SPEC if spec else BANNED_ALL):
-                if (str(path), word) in KNOWN:
-                    continue
                 if re.search(r'(?<![\w.])' + word + r'(?![\w.])', line):
                     bad.append(f'{path}:{n}: `{word}`')
     print('\n'.join(bad) if bad else 'layering ok')
