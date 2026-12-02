@@ -12,3 +12,5 @@ import NES.Trail
 import NES.BlindFrame
 import NES.BlindBare
 import NES.Rules
+import NES.Soft
+import NES.Hunt
