@@ -4,6 +4,8 @@ defaultTargets = ["NES"]
 # The console model. Builds without any ROM.
 [[lean_lib]]
 name = "NES"
+# `vcgen` is Lean's replacement for `mvcgen` and still calls itself experimental.
+leanOptions = { weak.experimental.vcgen = true }
 
 # Replays an FM2 movie on the model and prints RAM after every frame.
 [[lean_exe]]

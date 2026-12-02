@@ -1,6 +1,5 @@
 import NES.Proof.Cycles
-open Std.Do
-set_option linter.deprecated false
+open Std.WP
 
 /-! # The hardware, exactly
 
@@ -132,7 +131,7 @@ theorem Cpu.memoryWrite_hw_port (v : UInt8) (s : Console) (hI : s.regs.ps &&& PS
 
 /-- What a read cycle of the bare machine does to its hardware is what the console's does. -/
 theorem Cpu.memoryRead_bare_hw (k : Cartridge) (b : Bare) (addr : UInt16) (v : UInt8) (b' : Bare)
-    (h : b.read k addr = some (v, b')) (s : Console) (hs : (Sees k b s).down) (hh : s.hw = b.hw.val) :
+    (h : b.read k addr = some (v, b')) (s : Console) (hs : Sees k b s) (hh : s.hw = b.hw.val) :
     (Cpu.memoryRead addr s).2.hw = b'.hw.val := by
   obtain ⟨_, _, hr, hd, _⟩ := hs
   unfold Bare.read at h
@@ -154,7 +153,7 @@ theorem Cpu.memoryRead_bare_hw (k : Cartridge) (b : Bare) (addr : UInt16) (v : U
 
 /-- The same for a write cycle. -/
 theorem Cpu.memoryWrite_bare_hw (k : Cartridge) (b : Bare) (addr : UInt16) (v : UInt8) (b' : Bare)
-    (h : b.write addr v = some b') (s : Console) (hs : (Sees k b s).down) (hh : s.hw = b.hw.val) :
+    (h : b.write addr v = some b') (s : Console) (hs : Sees k b s) (hh : s.hw = b.hw.val) :
     (Cpu.memoryWrite addr v s).2.hw = b'.hw.val := by
   obtain ⟨_, _, hr, hd, _⟩ := hs
   unfold Bare.write at h
@@ -177,30 +176,28 @@ theorem Cpu.memoryWrite_bare_hw (k : Cartridge) (b : Bare) (addr : UInt16) (v : 
 
 /-- If the bare machine can do a read cycle, the console does the same, hardware included. -/
 theorem Cpu.memoryRead_bareHw (k b) (addr : UInt16) (v : UInt8) (b' : Bare) (h : b.read k addr = some (v, b')) :
-    ⦃SeesHw k b⦄ Cpu.memoryRead addr ⦃⇓ x => ⌜x = v⌝ ∧ SeesHw k b'⦄ := by
-  intro s hs
+    ⦃SeesHw k b⦄ Cpu.memoryRead addr ⦃fun x s => x = v ∧ (SeesHw k b') s⦄ := by
+  refine triple_of fun s hs => ?_
   have w := Cpu.memoryRead_bare k b addr v b' h s hs.1
   have e := Cpu.memoryRead_bare_hw k b addr v b' h s hs.1 hs.2
-  simp [wp, StateT.run, Id.run] at w ⊢
   exact ⟨w.1, w.2, e⟩
 
 /-- If the bare machine can do a write cycle, the console does the same, hardware included. -/
 theorem Cpu.memoryWrite_bareHw (k b) (addr : UInt16) (v : UInt8) (b' : Bare) (h : b.write addr v = some b') :
-    ⦃SeesHw k b⦄ Cpu.memoryWrite addr v ⦃⇓ _ => SeesHw k b'⦄ := by
-  intro s hs
+    ⦃SeesHw k b⦄ Cpu.memoryWrite addr v ⦃fun _ => SeesHw k b'⦄ := by
+  refine triple_of fun s hs => ?_
   have w := Cpu.memoryWrite_bare k b addr v b' h s hs.1
   have e := Cpu.memoryWrite_bare_hw k b addr v b' h s hs.1 hs.2
-  simp [wp, StateT.run, Id.run] at w ⊢
   exact ⟨w, e⟩
 
 /-- Hardware code that does nothing while the CPU is undisturbed changes nothing. -/
 theorem liftHw_idle {α} (k b) (f : M α) (a : α) (h : ∀ hw : Hw, hw.cpu.noDma → f hw = (a, hw)) :
-    ⦃SeesHw k b⦄ liftHw f ⦃⇓ x => ⌜x = a⌝ ∧ SeesHw k b⦄ := by
-  intro s hs
+    ⦃SeesHw k b⦄ liftHw f ⦃fun x s => x = a ∧ (SeesHw k b) s⦄ := by
+  refine triple_of fun s hs => ?_
   have e := h s.hw hs.1.2.2.2.1
   have e2 : liftHw f s = (a, s) := by rw [liftHw_apply, e]
-  simp [wp, StateT.run, Id.run, e2]
-  exact hs
+  rw [e2]
+  exact ⟨rfl, hs⟩
 
 theorem modCpu_apply (g : Cpu → Cpu) (h : Hw) : modCpu g h = ((), { h with cpu := g h.cpu }) := rfl
 

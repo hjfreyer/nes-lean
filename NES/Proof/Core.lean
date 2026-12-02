@@ -1,7 +1,6 @@
 import NES.Proof.Triples
 import Std.Tactic.BVDecide
-open Std.Do
-set_option linter.deprecated false
+open Std.WP
 
 /-! # What the hardware cannot change
 
@@ -12,8 +11,8 @@ namespace NES
 
 /-- The cartridge's program ROM is `rom`, the PPU's NMI output is `n`, and the PPU is past
 the stretch after a reset in which it ignores writes to its registers. -/
-abbrev HwCore (rom : ByteArray) (n : Bool) : Assertion (.arg Hw .pure) :=
-  fun s => ⌜s.cart.prgRom = rom ∧ s.ppu.control.nmiOnVerticalBlank = n ∧ s.ppu.allowFullPpuAccess = true⌝
+abbrev HwCore (rom : ByteArray) (n : Bool) : Hw → Prop :=
+  fun s => s.cart.prgRom = rom ∧ s.ppu.control.nmiOnVerticalBlank = n ∧ s.ppu.allowFullPpuAccess = true
 
 namespace Ppu
 set_option maxHeartbeats 2000000
@@ -47,228 +46,272 @@ macro "core_side" : tactic =>
     | (intro p; simp (config := {maxSteps := 4000000}) [apply_ite Ppu.control, apply_ite Ppu.allowFullPpuAccess]; done)
     | (intros; simp_all (config := {maxSteps := 4000000}) [apply_ite Ppu.control, apply_ite Ppu.allowFullPpuAccess]; done))
 
-@[spec] theorem modCpu_core (rom n) (f : Cpu → Cpu) : ⦃HwCore rom n⦄ modCpu f ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [modCpu]
+@[spec] theorem modCpu_core (rom n) (f : Cpu → Cpu) : ⦃HwCore rom n⦄ modCpu f ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [modCpu]
+  all_goals try assumption
   all_goals (simp_all +zetaDelta)
 
-@[spec] theorem modApu_core (rom n) (f : Apu → Apu) : ⦃HwCore rom n⦄ modApu f ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [modApu]
+@[spec] theorem modApu_core (rom n) (f : Apu → Apu) : ⦃HwCore rom n⦄ modApu f ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [modApu]
+  all_goals try assumption
   all_goals (simp_all +zetaDelta)
 
 @[spec] theorem modCtl_core (rom n) (f : ControlManager → ControlManager) :
-    ⦃HwCore rom n⦄ modCtl f ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [modCtl]
+    ⦃HwCore rom n⦄ modCtl f ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [modCtl]
+  all_goals try assumption
   all_goals (simp_all +zetaDelta)
 
 @[spec] theorem modPpu_core (rom n) (f : Ppu → Ppu)
     (h : ∀ p, (f p).control = p.control ∧ (p.allowFullPpuAccess = true → (f p).allowFullPpuAccess = true)) :
-    ⦃HwCore rom n⦄ modPpu f ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [modPpu]
+    ⦃HwCore rom n⦄ modPpu f ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [modPpu]
+  all_goals try assumption
   all_goals (simp_all +zetaDelta)
 
 @[spec] theorem modCart_core (rom n) (f : Cartridge → Cartridge) (h : ∀ c, (f c).prgRom = c.prgRom) :
-    ⦃HwCore rom n⦄ modCart f ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [modCart]
+    ⦃HwCore rom n⦄ modCart f ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [modCart]
+  all_goals try assumption
   all_goals (simp_all +zetaDelta)
 
-theorem repeatM_core (rom n) (k : Nat) (f : M Unit) (h : ⦃HwCore rom n⦄ f ⦃⇓ _ => HwCore rom n⦄) :
-    ⦃HwCore rom n⦄ NES.repeatM k f ⦃⇓ _ => HwCore rom n⦄ := repeatM_spec k f _ h
+theorem repeatM_core (rom n) (k : Nat) (f : M Unit) (h : ⦃HwCore rom n⦄ f ⦃fun _ => HwCore rom n⦄) :
+    ⦃HwCore rom n⦄ NES.repeatM k f ⦃fun _ => HwCore rom n⦄ := repeatM_spec k f _ h
 
 @[spec] theorem Cpu.setNmiFlag_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Cpu.setNmiFlag  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.setNmiFlag, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.setNmiFlag  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.setNmiFlag, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.clearNmiFlag_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Cpu.clearNmiFlag  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.clearNmiFlag, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.clearNmiFlag  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.clearNmiFlag, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.setIrqSource_core (rom : ByteArray) (n : Bool) (src : UInt8) :
-    ⦃HwCore rom n⦄ Cpu.setIrqSource src ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.setIrqSource, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.setIrqSource src ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.setIrqSource, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.clearIrqSource_core (rom : ByteArray) (n : Bool) (src : UInt8) :
-    ⦃HwCore rom n⦄ Cpu.clearIrqSource src ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.clearIrqSource, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.clearIrqSource src ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.clearIrqSource, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.hasIrqSource_core (rom : ByteArray) (n : Bool) (src : UInt8) :
-    ⦃HwCore rom n⦄ Cpu.hasIrqSource src ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.hasIrqSource, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.hasIrqSource src ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.hasIrqSource, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.runDMATransfer_core (rom : ByteArray) (n : Bool) (offsetValue : UInt8) :
-    ⦃HwCore rom n⦄ Cpu.runDMATransfer offsetValue ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.runDMATransfer, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.runDMATransfer offsetValue ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.runDMATransfer, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.startDmcTransfer_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Cpu.startDmcTransfer  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.startDmcTransfer, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.startDmcTransfer  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.startDmcTransfer, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.stopDmcTransfer_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Cpu.stopDmcTransfer  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.stopDmcTransfer, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.stopDmcTransfer  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.stopDmcTransfer, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Ppu.updateInputState_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Ppu.updateInputState  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Ppu.updateInputState, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Ppu.updateInputState  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Ppu.updateInputState, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Ppu.processScanlineFirstCycle_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Ppu.processScanlineFirstCycle  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Ppu.processScanlineFirstCycle, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Ppu.processScanlineFirstCycle  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Ppu.processScanlineFirstCycle, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Ppu.exec_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Ppu.exec  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Ppu.exec, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Ppu.exec  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Ppu.exec, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 theorem Ppu.dot_core (rom : ByteArray) (n : Bool) :
     ⦃HwCore rom n⦄ (do Ppu.exec; modPpu fun p => { p with masterClock := p.masterClock + 4 } : M Unit)
-      ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen
+      ⦃fun _ => HwCore rom n⦄ := by
+  vcgen
+  all_goals try assumption
   core_side
 
 @[spec] theorem Ppu.run_core (rom : ByteArray) (n : Bool) (runTo : UInt64) :
-    ⦃HwCore rom n⦄ Ppu.run runTo ⦃⇓ _ => HwCore rom n⦄ := by
+    ⦃HwCore rom n⦄ Ppu.run runTo ⦃fun _ => HwCore rom n⦄ := by
   unfold Ppu.run
   have h := fun k => repeatM_core rom n k _ (Ppu.dot_core rom n)
-  mvcgen [getPpu, h]
+  vcgen [getPpu, h]
+  all_goals try assumption
+  all_goals simp_all
 
 @[spec] theorem Ppu.updateStatusFlag_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Ppu.updateStatusFlag  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Ppu.updateStatusFlag, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Ppu.updateStatusFlag  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Ppu.updateStatusFlag, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Ppu.readRam_core (rom : ByteArray) (n : Bool) (addr : UInt16) :
-    ⦃HwCore rom n⦄ Ppu.readRam addr ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Ppu.readRam, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Ppu.readRam addr ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Ppu.readRam, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Ppu.setMaskRegister_core (rom : ByteArray) (n : Bool) (value : UInt8) :
-    ⦃HwCore rom n⦄ Ppu.setMaskRegister value ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Ppu.setMaskRegister, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Ppu.setMaskRegister value ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Ppu.setMaskRegister, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem DeltaModulationChannel.startDmcTransfer_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ DeltaModulationChannel.startDmcTransfer  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [DeltaModulationChannel.startDmcTransfer, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ DeltaModulationChannel.startDmcTransfer  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [DeltaModulationChannel.startDmcTransfer, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem DeltaModulationChannel.run_core (rom : ByteArray) (n : Bool) (targetCycle : UInt32) :
-    ⦃HwCore rom n⦄ DeltaModulationChannel.run targetCycle ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [DeltaModulationChannel.run, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ DeltaModulationChannel.run targetCycle ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [DeltaModulationChannel.run, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem DeltaModulationChannel.write_core (rom : ByteArray) (n : Bool) (addr : UInt16) (value : UInt8) :
-    ⦃HwCore rom n⦄ DeltaModulationChannel.write addr value ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [DeltaModulationChannel.write, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ DeltaModulationChannel.write addr value ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [DeltaModulationChannel.write, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem DeltaModulationChannel.setDmcReadBuffer_core (rom : ByteArray) (n : Bool) (value : UInt8) :
-    ⦃HwCore rom n⦄ DeltaModulationChannel.setDmcReadBuffer value ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [DeltaModulationChannel.setDmcReadBuffer, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ DeltaModulationChannel.setDmcReadBuffer value ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [DeltaModulationChannel.setDmcReadBuffer, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem DeltaModulationChannel.setEnabled_core (rom : ByteArray) (n : Bool) (enabled : Bool) :
-    ⦃HwCore rom n⦄ DeltaModulationChannel.setEnabled enabled ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [DeltaModulationChannel.setEnabled, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ DeltaModulationChannel.setEnabled enabled ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [DeltaModulationChannel.setEnabled, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem DeltaModulationChannel.processClock_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ DeltaModulationChannel.processClock  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [DeltaModulationChannel.processClock, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ DeltaModulationChannel.processClock  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [DeltaModulationChannel.processClock, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Apu.modFc_core (rom : ByteArray) (n : Bool) (f : ApuFrameCounter → ApuFrameCounter) :
-    ⦃HwCore rom n⦄ Apu.modFc f ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.modFc, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.modFc f ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.modFc, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 set_option maxHeartbeats 2000000 in
 @[spec] theorem Apu.frameCounterRun_core (rom : ByteArray) (n : Bool) (cyclesToRun : Int32) :
-    ⦃HwCore rom n⦄ Apu.frameCounterRun cyclesToRun ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.frameCounterRun, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.frameCounterRun cyclesToRun ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.frameCounterRun, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Apu.runLoop_core (rom : ByteArray) (n : Bool) (fuel : Nat) (c : Int32) :
-    ⦃HwCore rom n⦄ Apu.runLoop fuel c ⦃⇓ _ => HwCore rom n⦄ := by
+    ⦃HwCore rom n⦄ Apu.runLoop fuel c ⦃fun _ => HwCore rom n⦄ := by
   induction fuel generalizing c with
-  | zero => unfold Apu.runLoop; mvcgen
+  | zero => unfold Apu.runLoop; vcgen <;> first | assumption | simp_all
   | succ fuel ih =>
     unfold Apu.runLoop
-    mvcgen [getApu, ih]
+    vcgen [getApu, ih]
+    all_goals try assumption
     all_goals simp_all
 
 @[spec] theorem Apu.run_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Apu.run  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.run, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.run  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.run, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Apu.checkNeedToRun_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Apu.checkNeedToRun  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.checkNeedToRun, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.checkNeedToRun  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.checkNeedToRun, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Apu.endFrame_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Apu.endFrame  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.endFrame, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.endFrame  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.endFrame, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Apu.exec_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Apu.exec  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.exec, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.exec  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.exec, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Apu.getFrameIrqFlag_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Apu.getFrameIrqFlag  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.getFrameIrqFlag, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.getFrameIrqFlag  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.getFrameIrqFlag, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Apu.getStatus_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Apu.getStatus  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.getStatus, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.getStatus  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.getStatus, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Apu.readRam_core (rom : ByteArray) (n : Bool) (addr : UInt16) (openBus : UInt8) :
-    ⦃HwCore rom n⦄ Apu.readRam addr openBus ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.readRam, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.readRam addr openBus ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.readRam, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Apu.writeRam_core (rom : ByteArray) (n : Bool) (addr : UInt16) (value : UInt8) :
-    ⦃HwCore rom n⦄ Apu.writeRam addr value ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Apu.writeRam, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Apu.writeRam addr value ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Apu.writeRam, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem ControlManager.writeRam_core (rom : ByteArray) (n : Bool) (addr : UInt16) (value : UInt8) :
-    ⦃HwCore rom n⦄ ControlManager.writeRam addr value ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [ControlManager.writeRam, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ ControlManager.writeRam addr value ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [ControlManager.writeRam, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.startCpuCycleHw_core (rom : ByteArray) (n : Bool) (forRead : Bool) :
-    ⦃HwCore rom n⦄ Cpu.startCpuCycleHw forRead ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.startCpuCycleHw, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.startCpuCycleHw forRead ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.startCpuCycleHw, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.endCpuCycleHw_core (rom : ByteArray) (n : Bool) (forRead irqDisabled : Bool) :
-    ⦃HwCore rom n⦄ Cpu.endCpuCycleHw forRead irqDisabled ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.endCpuCycleHw, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.endCpuCycleHw forRead irqDisabled ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.endCpuCycleHw, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.pollNmi_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Cpu.pollNmi  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.pollNmi, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.pollNmi  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.pollNmi, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 @[spec] theorem Cpu.interruptDue_core (rom : ByteArray) (n : Bool)  :
-    ⦃HwCore rom n⦄ Cpu.interruptDue  ⦃⇓ _ => HwCore rom n⦄ := by
-  mvcgen [Cpu.interruptDue, getCpu, getPpu, getApu, getCfg, getCtl]
+    ⦃HwCore rom n⦄ Cpu.interruptDue  ⦃fun _ => HwCore rom n⦄ := by
+  vcgen [Cpu.interruptDue, getCpu, getPpu, getApu, getCfg, getCtl]
+  all_goals try assumption
   core_side
 
 /-! ## Reads and writes of the devices -/
@@ -297,8 +340,9 @@ end Ppu
 
 /-- A write to the control register sets the NMI output from bit 7. -/
 theorem Ppu.setControlRegister_core (rom : ByteArray) (n : Bool) (value openBus : UInt8) :
-    ⦃HwCore rom n⦄ Ppu.setControlRegister value openBus ⦃⇓ _ => HwCore rom (value &&& 0x80 != 0)⦄ := by
-  mvcgen [Ppu.setControlRegister, getCfg, getPpu, modPpu]
+    ⦃HwCore rom n⦄ Ppu.setControlRegister value openBus ⦃fun _ => HwCore rom (value &&& 0x80 != 0)⦄ := by
+  vcgen [Ppu.setControlRegister, getCfg, getPpu, modPpu]
+  all_goals try assumption
   core_side
 
 /-- What a write to `addr` leaves the NMI output at. -/
@@ -308,8 +352,9 @@ def nmiAfter (n : Bool) (addr : UInt16) (value : UInt8) : Bool :=
 /-- A write to a PPU register: only the control register moves the NMI output. -/
 theorem Ppu.writeRam_core (rom : ByteArray) (n : Bool) (addr : UInt16) (value openBus : UInt8) :
     ⦃HwCore rom n⦄ Ppu.writeRam addr value openBus
-    ⦃⇓ _ => HwCore rom (if addr != 0x4014 && addr &&& 7 == 0 then value &&& 0x80 != 0 else n)⦄ := by
-  mvcgen [Ppu.writeRam, getCfg, getPpu, getCpu, Ppu.setControlRegister_core]
+    ⦃fun _ => HwCore rom (if addr != 0x4014 && addr &&& 7 == 0 then value &&& 0x80 != 0 else n)⦄ := by
+  vcgen [Ppu.writeRam, getCfg, getPpu, getCpu, Ppu.setControlRegister_core]
+  all_goals try assumption
   all_goals core_side
 
 theorem nmiAfter_ppu (n : Bool) (addr : UInt16) (value : UInt8)
@@ -323,20 +368,22 @@ theorem nmiAfter_other (n : Bool) (addr : UInt16) (value : UInt8)
 
 /-- A write to a device. -/
 theorem memWriteHw_core (rom : ByteArray) (n : Bool) (addr : UInt16) (value openBus : UInt8) :
-    ⦃HwCore rom n⦄ memWriteHw addr value openBus ⦃⇓ _ => HwCore rom (nmiAfter n addr value)⦄ := by
-  mvcgen [memWriteHw, Ppu.writeRam_core]
+    ⦃HwCore rom n⦄ memWriteHw addr value openBus ⦃fun _ => HwCore rom (nmiAfter n addr value)⦄ := by
+  vcgen [memWriteHw, Ppu.writeRam_core]
+  all_goals try assumption
   all_goals first
     | (simp_all +zetaDelta [nmiAfter_other]; done)
-    | (intro s h1 h2 h3; rw [← nmiAfter_ppu n addr value (by assumption), h2]; simp_all)
+    | (rw [← nmiAfter_ppu n addr value (by assumption)]; simp_all)
 
 /-- A read of a device; the program ROM answers at `$8000` and above. -/
 theorem memReadHw_core (rom : ByteArray) (n : Bool) (addr : UInt16) (openBus : UInt8) :
     ⦃HwCore rom n⦄ memReadHw addr openBus
-    ⦃⇓ v s => ⌜s.cart.prgRom = rom ∧ s.ppu.control.nmiOnVerticalBlank = n ∧
-      s.ppu.allowFullPpuAccess = true ∧ (addr ≥ 0x8000 → v = rom[(addr.toNat - 0x8000) % rom.size]!)⌝⦄ := by
-  mvcgen [memReadHw]
+    ⦃fun v s => s.cart.prgRom = rom ∧ s.ppu.control.nmiOnVerticalBlank = n ∧
+      s.ppu.allowFullPpuAccess = true ∧ (addr ≥ 0x8000 → v = rom[(addr.toNat - 0x8000) % rom.size]!)⦄ := by
+  vcgen [memReadHw]
+  all_goals try assumption
   all_goals first
     | (simp_all +zetaDelta [Cartridge.readRam]; done)
-    | (intros; refine ⟨by simp_all, by simp_all, by simp_all, fun h => ?_⟩; exfalso; bv_decide)
+    | (intros; exfalso; bv_decide)
 
 end NES
