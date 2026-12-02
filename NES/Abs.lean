@@ -104,6 +104,8 @@ structure Abs where
   nmisMin : Nat := 0
   /-- an NMI may be taken right now -/
   pend : Bool := false
+  /-- during an instruction: a write had turned NMIs on before its last bus access -/
+  late : Bool := false
   deriving Inhabited
 
 /-! ## Running an instruction on every case -/
@@ -125,6 +127,16 @@ def Log.ctl : Log → List UInt8
   | [] => []
   | (a, v) :: t =>
     if a < 0x2000 then Log.ctl t else if a < 0x4000 && a &&& 7 == 0 then v :: Log.ctl t else Log.ctl t
+
+/-- How a read is entered in the log: as a write to ROM, which changes nothing. The log
+then lists every bus access, so it tells which one was the last. -/
+def Log.readMark : UInt16 × UInt8 := (0xFFFF, 0)
+
+/-- Had a write turned NMIs on before the latest bus access in the log? `armed` and `late`
+are what held before the first. -/
+def Log.late (armed late : Bool) : Log → Bool
+  | [] => late
+  | _ :: t => armed || (Log.ctl t).any (· &&& 0x80 != 0)
 
 /-- One run of an instruction: the registers after it, its writes, and the values it
 assumed for bytes of RAM known to hold one of a few. -/
@@ -176,10 +188,10 @@ def Abs.walk {α} (rom : ByteArray) (A : Abs) (nmi : Option Bool) (budget : Nat)
   | .setRegs r' f, _, l, p, sn, st => walk rom A nmi budget (f ()) r' l p sn st
   | .read addr f, r, l, p, sn, st =>
     match A.readVals rom addr l p sn with
-    | .one v => walk rom A nmi budget (f v) r l p sn st
-    | .many vs => vs.foldlM (fun st v => walk rom A nmi budget (f v) r l p sn st) st
-    | .same i => BSet.bytes.foldlM (fun st v => walk rom A nmi budget (f v) r l p ((i, v) :: sn) st) st
-    | .pick i vs => vs.foldlM (fun st v => walk rom A nmi budget (f v) r l ((i, v) :: p) sn st) st
+    | .one v => walk rom A nmi budget (f v) r (Log.readMark :: l) p sn st
+    | .many vs => vs.foldlM (fun st v => walk rom A nmi budget (f v) r (Log.readMark :: l) p sn st) st
+    | .same i => BSet.bytes.foldlM (fun st v => walk rom A nmi budget (f v) r (Log.readMark :: l) p ((i, v) :: sn) st) st
+    | .pick i vs => vs.foldlM (fun st v => walk rom A nmi budget (f v) r (Log.readMark :: l) ((i, v) :: p) sn st) st
   | .write addr v f, r, l, p, sn, st => walk rom A nmi budget (f ()) r ((addr, v) :: l) p sn st
   | .cycle _, _, _, _, _, _ => none
   | .takeNmi f, r, l, p, sn, st =>
@@ -212,11 +224,13 @@ def Abs.cell (A : Abs) (i : Nat) : Option BSet :=
   let t := A.tag[i]!
   if t == 0 then some (.single A.ram[i]!) else if t < 3 then none else some A.small[i]!
 
-def Abs.tick (pend : Bool) (A : Abs) : Abs :=
+/-- The clock after an instruction that began in `A0` and ended in `A`. -/
+def Abs.tick (A0 A : Abs) : Abs :=
   { A with
     age := match A.age with | some n => if n + 1 < 16 then some (n + 1) else none | none => none
     hot := if A.nmiOn then 2 else A.hot - 1
-    pend := pend }
+    pend := A.late || (decide (0 < A0.hot) && A0.age.isNone)
+    late := false }
 
 /-- The registers after a group of runs; `o` is the first of them. -/
 def Abs.afterRegs (A : Abs) (d : Dep) (o : Out) (G : List Out) : Abs :=
@@ -230,7 +244,8 @@ def Abs.afterRegs (A : Abs) (d : Dep) (o : Out) (G : List Out) : Abs :=
     ps := (A.ps &&& ~~~m) ||| (o.regs.ps &&& m)
     psU := (A.psU &&& ~~~m) ||| G.foldl (fun acc g => acc ||| ((g.regs.ps ^^^ o.regs.ps) &&& m)) 0
     nmiOn := match o.log.ctl with | [] => A.nmiOn | v :: _ => v &&& 0x80 != 0
-    armed := A.armed || o.log.ctl.any (· &&& 0x80 != 0) }
+    armed := A.armed || o.log.ctl.any (· &&& 0x80 != 0)
+    late := G.any fun g => g.log.late A.armed (A.armed || A.late) }
 
 /-- The state after a group of runs that end at the same place: the first stands for the
 group, and each register and each byte written holds what one of them left there. -/
@@ -262,9 +277,6 @@ def Abs.runs {α} (rom : ByteArray) (A : Abs) (d : Dep) (nmi : Option Bool) (p :
 /-- Is the I flag known to be set? -/
 def Abs.iSet (A : Abs) : Bool := A.psU &&& 0x04 == 0 && A.ps &&& 0x04 != 0
 
-/-- An NMI may follow the instruction that starts here. -/
-def Abs.canNmi (A : Abs) : Bool := A.armed || (decide (0 < A.hot) && A.age.isNone)
-
 /-- The states a list of runs leads to, group by group. -/
 def Abs.grouped (A : Abs) (d : Dep) (outs : List Out) : Option (List Abs) :=
   (groupOuts d outs).mapM fun G => A.after d G
@@ -277,7 +289,8 @@ def Abs.coarse (A : Abs) (d : Dep) : Abs :=
     x := if d.wx then AV.any else A.x
     y := if d.wy then AV.any else A.y
     pc := A.pc + d.len
-    psU := A.psU ||| d.wps }
+    psU := A.psU ||| d.wps
+    late := A.armed || A.late }
 
 /-- The states after the instruction with opcode `op`, the clock aside. -/
 def Abs.instrSuccs (rom : ByteArray) (A : Abs) (op : UInt8) : Option (List Abs) :=
@@ -290,7 +303,7 @@ def Abs.instrSuccs (rom : ByteArray) (A : Abs) (op : UInt8) : Option (List Abs) 
 
 /-- An NMI has been taken. -/
 def Abs.taken (C : Abs) : Abs :=
-  { C with armed := false, age := some 0, nmisMin := C.nmisMin + 1, pend := false }
+  { C with armed := false, age := some 0, nmisMin := C.nmisMin + 1, pend := false, late := false }
 
 /-- The states after the interrupt sequence. -/
 def Abs.nmi (rom : ByteArray) (B : Abs) : Option (List Abs) :=
@@ -305,8 +318,8 @@ def Abs.step (rom : ByteArray) (A : Abs) : Option (List Abs) :=
     match A.instrSuccs rom rom[(A.pc.toNat - 0x8000) % rom.size]! with
     | none => none
     | some succs =>
-      if (succs.map (Abs.tick A.canNmi)).all Abs.iSet then
-        if A.pend then (A.nmi rom).map (succs.map (Abs.tick A.canNmi) ++ ·) else some (succs.map (Abs.tick A.canNmi))
+      if (succs.map (Abs.tick A)).all Abs.iSet then
+        if A.pend then (A.nmi rom).map (succs.map (Abs.tick A) ++ ·) else some (succs.map (Abs.tick A))
       else none
   else none
 
@@ -335,7 +348,7 @@ def Abs.sub (A B : Abs) : Bool :=
   (B.age.isNone || A.age == B.age) && decide (B.nmisMin ≤ A.nmisMin) &&
   A.a.sub B.a && A.x.sub B.x && A.y.sub B.y &&
   A.psU &&& ~~~B.psU == 0 && (A.ps ^^^ B.ps) &&& ~~~B.psU == 0 &&
-  allBelow (A.cellSub B) 2048
+  allBelow (A.cellSub B) 2048 && (!A.late || B.late)
 
 /-- One byte of the join. -/
 def Abs.joinCell (A B : Abs) (C : Abs) (i : Nat) : Abs :=
@@ -357,7 +370,8 @@ def Abs.join (A B : Abs) : Abs :=
     a := A.a.join B.a, x := A.x.join B.x, y := A.y.join B.y
     psU := A.psU ||| B.psU ||| (A.ps ^^^ B.ps)
     age := if A.age == B.age then A.age else none
-    nmisMin := min A.nmisMin B.nmisMin }
+    nmisMin := min A.nmisMin B.nmisMin
+    late := A.late || B.late }
   foldBelow (A.joinCell B) 2048 C
 
 /-- How many bytes of RAM are known in both and differ. -/
@@ -388,7 +402,8 @@ def Summary.applies (U : Summary) (A : Abs) : Bool :=
   A.psU &&& ~~~E.psU == 0 && (A.ps ^^^ E.ps) &&& ~~~E.psU == 0 &&
   allBelow (fun i =>
     let t := E.tag[i]!
-    if t == 2 then true else if t == 0 then A.tag[i]! == 0 && A.ram[i]! == E.ram[i]! else false) 2048
+    if t == 2 then true else if t == 0 then A.tag[i]! == 0 && A.ram[i]! == E.ram[i]! else false) 2048 &&
+  (!A.late || E.late)
 
 /-- One byte of the state after the routine. -/
 def Summary.applyCell (X B : Abs) (i : Nat) : Abs :=
@@ -403,7 +418,7 @@ def Summary.apply (U : Summary) (A : Abs) : Abs :=
   foldBelow (Summary.applyCell U.exit) 2048 { A with
     a := U.exit.a, x := U.exit.x, y := U.exit.y, sp := U.exit.sp, pc := U.exit.pc, ps := U.exit.ps,
     psU := U.exit.psU, nmiOn := U.exit.nmiOn, armed := U.exit.armed, hot := U.exit.hot, age := none,
-    pend := U.exit.pend }
+    pend := U.exit.pend, late := U.exit.late }
 
 /-! ## Regions
 

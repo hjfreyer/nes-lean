@@ -12,22 +12,24 @@ and whatever is held on the controllers.
 
 `Soft.Step` is one instruction, or the interrupt sequence at a point where one may be
 taken.
-The rule for when an NMI may arrive is deliberately generous; what it does rule out:
+The rule for when an NMI may arrive is deliberately generous. One may be taken after an
+instruction if
 
-* an NMI directly after the instruction that turned NMIs on (the CPU looks at the NMI
-  line before an instruction's last cycle),
-* a second NMI within sixteen instructions of the last one, unless a write turned NMIs on
-  in between (vertical blanks are a frame apart),
-* an NMI when NMIs have been off for more than two instructions and no such write
-  happened since the last NMI.
+* a write had turned NMIs on, since the last NMI was taken, before the instruction's last
+  bus access (the CPU looks at the NMI line before an instruction's last cycle, so a store
+  that turns NMIs on is not followed by one directly, but the instruction after it may
+  be), or
+* NMIs were on within the last two instructions and sixteen instructions have gone by
+  since the last NMI (vertical blanks are a frame apart).
+
+So what it rules out is an NMI directly after an instruction whose last bus access is the
+write that turned NMIs on, a second NMI
+within sixteen instructions of the last one unless a write turned NMIs on in between, and
+an NMI when NMIs have been off for more than two instructions with no such write.
 
 An IRQ may arrive whenever the I flag is clear before or after the instruction.
 
-Not yet proved: that the console's runs are runs of this machine. One corner is known to
-need care when that is done. The first rule above is right for a store, whose write is
-its last bus cycle. A read-modify-write instruction aimed at the control register writes
-twice, and its first write could turn NMIs on early enough for an NMI directly after
-it. No game should do that, but the rule as written does not allow for it. -/
+Not yet proved: that the console's runs are runs of this machine. -/
 
 namespace NES
 
@@ -49,6 +51,8 @@ structure Soft where
   pend : Bool := false
   /-- an IRQ may be taken right now -/
   irqOk : Bool := false
+  /-- `armed`, as it was before the last bus access of the instruction under way -/
+  late : Bool := false
 
 namespace Soft
 
@@ -59,16 +63,16 @@ def isMem (addr : UInt16) : Bool := addr < 0x2000 || addr ≥ 0x8000
 def peek (rom : ByteArray) (s : Soft) (addr : UInt16) : UInt8 :=
   if addr < 0x2000 then s.ram[(addr &&& 0x07FF).toNat]! else rom[(addr.toNat - 0x8000) % rom.size]!
 
+/-- A bus access that changes nothing else: it only moves `late` on. -/
+def touch (s : Soft) : Soft := { s with late := s.armed }
+
 /-- A write. Only RAM keeps it; a write to the PPU's control register is remembered for
 its NMI bit. -/
 def poke (s : Soft) (addr : UInt16) (v : UInt8) : Soft :=
-  if addr < 0x2000 then { s with ram := s.ram.set! (addr &&& 0x07FF).toNat v }
+  if addr < 0x2000 then { s with ram := s.ram.set! (addr &&& 0x07FF).toNat v, late := s.armed }
   else if addr < 0x4000 && addr &&& 7 == 0 then
-    { s with nmiOn := v &&& 0x80 != 0, armed := s.armed || v &&& 0x80 != 0 }
-  else s
-
-/-- An NMI may follow the instruction that starts here. -/
-def canNmi (s : Soft) : Bool := s.armed || (decide (0 < s.hot) && decide (16 ≤ s.age))
+    { s with nmiOn := v &&& 0x80 != 0, armed := s.armed || v &&& 0x80 != 0, late := s.armed }
+  else { s with late := s.armed }
 
 /-- The I flag is clear. -/
 def iClear (s : Soft) : Bool := s.regs.ps &&& PSFlags.interrupt == 0
@@ -76,11 +80,12 @@ def iClear (s : Soft) : Bool := s.regs.ps &&& PSFlags.interrupt == 0
 /-- An instruction that began at `s0` has ended. -/
 def tick (s0 s : Soft) : Soft :=
   { s with age := s.age + 1, hot := if s.nmiOn then 2 else s.hot - 1,
-           pend := s0.canNmi, irqOk := s0.iClear || s.iClear }
+           pend := s.late || (decide (0 < s0.hot) && decide (16 ≤ s0.age)),
+           irqOk := s0.iClear || s.iClear, late := false }
 
 /-- The NMI has been taken. -/
 def taken (s : Soft) : Soft :=
-  { s with armed := false, age := 0, nmis := s.nmis + 1, pend := false, irqOk := false }
+  { s with armed := false, age := 0, nmis := s.nmis + 1, pend := false, irqOk := false, late := false }
 
 end Soft
 
@@ -91,8 +96,8 @@ def Prog.soft {α} (rom : ByteArray) (nmi : Bool → Prop) : Prog α → Soft �
   | .getRegs f, s, a', s' => (f s.regs).soft rom nmi s a' s'
   | .setRegs r f, s, a', s' => (f ()).soft rom nmi { s with regs := r } a' s'
   | .read addr f, s, a', s' =>
-    if Soft.isMem addr then (f (s.peek rom addr)).soft rom nmi s a' s'
-    else ∃ v, (f v).soft rom nmi s a' s'
+    if Soft.isMem addr then (f (s.peek rom addr)).soft rom nmi s.touch a' s'
+    else ∃ v, (f v).soft rom nmi s.touch a' s'
   | .write addr v f, s, a', s' => (f ()).soft rom nmi (s.poke addr v) a' s'
   | .cycle f, s, a', s' => ∃ c, (f c).soft rom nmi s a' s'
   | .takeNmi f, s, a', s' => ∃ b, nmi b ∧ (f b).soft rom nmi s a' s'
@@ -103,7 +108,7 @@ inductive Soft.Step (rom : ByteArray) : Soft → Soft → Prop
   | instr {s s1 : Soft} : Cpu.instr.soft rom (fun _ => True) s () s1 → Step rom s (s.tick s1)
   | nmi {s s2 : Soft} : s.pend = true → Cpu.irq.soft rom (· = true) s () s2 → Step rom s s2.taken
   | irq {s s2 : Soft} : s.irqOk = true → Cpu.irq.soft rom (· = false) s () s2 →
-      Step rom s { s2 with pend := false, irqOk := false }
+      Step rom s { s2 with pend := false, irqOk := false, late := false }
 
 /-- Reachable in any number of steps. -/
 inductive Soft.Reach (rom : ByteArray) : Soft → Soft → Prop

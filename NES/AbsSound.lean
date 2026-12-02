@@ -136,14 +136,14 @@ theorem Prog.soft_bind {α β} (rom : ByteArray) (nmi : Bool → Prop) (p : Prog
     intro s b s2
     by_cases hm : Soft.isMem addr = true
     · simp only [Prog.bind, Prog.soft, hm, ↓reduceIte]
-      exact ih _ s b s2
+      exact ih _ s.touch b s2
     · simp only [Prog.bind, Prog.soft, hm, ↓reduceIte, Bool.false_eq_true]
       constructor
       · rintro ⟨v, h⟩
-        obtain ⟨a, s1, h1, h2⟩ := (ih v s b s2).mp h
+        obtain ⟨a, s1, h1, h2⟩ := (ih v s.touch b s2).mp h
         exact ⟨a, s1, ⟨v, h1⟩, h2⟩
       · rintro ⟨a, s1, ⟨v, h1⟩, h2⟩
-        exact ⟨v, (ih v s b s2).mpr ⟨a, s1, h1, h2⟩⟩
+        exact ⟨v, (ih v s.touch b s2).mpr ⟨a, s1, h1, h2⟩⟩
   | write addr v k ih => intro s b s2; exact ih () (s.poke addr v) b s2
   | cycle k ih =>
     intro s b s2
@@ -195,9 +195,9 @@ theorem Prog.soft_frame {α} (rom : ByteArray) (nmi : Bool → Prop) (p : Prog �
     intro s a s1 h
     by_cases hm : Soft.isMem addr = true
     · simp only [Prog.soft, hm, ↓reduceIte] at h
-      exact ih _ s a s1 h
+      exact ih _ s.touch a s1 h
     · simp only [Prog.soft, hm, ↓reduceIte, Bool.false_eq_true] at h
-      obtain ⟨v, h⟩ := h; exact ih v s a s1 h
+      obtain ⟨v, h⟩ := h; exact ih v s.touch a s1 h
   | write addr v k ih =>
     intro s a s1 h
     have := ih () (s.poke addr v) a s1 h
@@ -230,10 +230,10 @@ theorem Sim.soft {α} {Q : Regs → Regs → Prop} (rom : ByteArray) (nmi : Bool
     intro s a s1 hr hs
     by_cases hm : Soft.isMem addr = true
     · simp only [Prog.soft, hm, ↓reduceIte] at hs ⊢
-      exact ih _ s a s1 hr hs
+      exact ih _ s.touch a s1 hr hs
     · simp only [Prog.soft, hm, ↓reduceIte, Bool.false_eq_true] at hs ⊢
       obtain ⟨v, hs⟩ := hs
-      obtain ⟨r1', h1, h2⟩ := ih v s a s1 hr hs
+      obtain ⟨r1', h1, h2⟩ := ih v s.touch a s1 hr hs
       exact ⟨r1', ⟨v, h1⟩, h2⟩
   | @write r r' addr v f g _ ih =>
     intro s a s1 hr hs
@@ -255,12 +255,12 @@ theorem Sim.soft {α} {Q : Regs → Regs → Prop} (rom : ByteArray) (nmi : Bool
 /-- A program that writes nothing changes only the registers. -/
 theorem Quiet.soft {α} {Q : Regs → Prop} (rom : ByteArray) (nmi : Bool → Prop) {r : Regs} {p : Prog α}
     (h : Quiet Q r p) : ∀ (s : Soft) (a : α) (s1 : Soft), s.regs = r → p.soft rom nmi s a s1 →
-      s1 = { s with regs := s1.regs } ∧ Q s1.regs := by
+      s1 = { s with regs := s1.regs, late := s1.late } ∧ (s1.late = s.late ∨ s1.late = s.armed) ∧ Q s1.regs := by
   induction h with
   | done a hq =>
     intro s a' s1 hr hs
     obtain ⟨rfl, rfl⟩ := hs
-    exact ⟨rfl, hr ▸ hq⟩
+    exact ⟨rfl, .inl rfl, hr ▸ hq⟩
   | @getRegs r f _ ih =>
     intro s a s1 hr hs
     have hs : (f s.regs).soft rom nmi s a s1 := hs
@@ -273,9 +273,12 @@ theorem Quiet.soft {α} {Q : Regs → Prop} (rom : ByteArray) (nmi : Bool → Pr
     intro s a s1 hr hs
     by_cases hm : Soft.isMem addr = true
     · simp only [Prog.soft, hm, ↓reduceIte] at hs
-      exact ih _ s a s1 hr hs
+      obtain ⟨h1, h2, h3⟩ := ih _ s.touch a s1 hr hs
+      exact ⟨h1, .inr (h2.elim id id), h3⟩
     · simp only [Prog.soft, hm, ↓reduceIte, Bool.false_eq_true] at hs
-      obtain ⟨v, hs⟩ := hs; exact ih v s a s1 hr hs
+      obtain ⟨v, hs⟩ := hs
+      obtain ⟨h1, h2, h3⟩ := ih v s.touch a s1 hr hs
+      exact ⟨h1, .inr (h2.elim id id), h3⟩
 
 /-! ## What an abstract state stands for -/
 
@@ -313,6 +316,7 @@ structure Abs.holds (A : Abs) (r s : Soft) : Prop where
   nmis : A.nmisMin ≤ s.nmis
   pend : s.pend = true → A.pend = true
   irq : s.irqOk = false
+  late : s.late = true → A.late = true
 
 /-! ## The writes of one run -/
 
@@ -358,20 +362,21 @@ structure Mid (s : Soft) (l : Log) (r : Regs) (t : Soft) : Prop where
   nmis : t.nmis = s.nmis
   pend : t.pend = s.pend
   irq : t.irqOk = s.irqOk
+  late : t.late = Log.late s.armed s.late l
 
 theorem Mid.start (s : Soft) (h : s.ram.size = 2048) : Mid s [] s.regs s :=
-  ⟨rfl, fun _ _ => rfl, h, rfl, by simp [Log.ctl], rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, fun _ _ => rfl, h, rfl, by simp [Log.ctl], rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem Mid.setRegs {s : Soft} {l : Log} {r : Regs} {t : Soft} (h : Mid s l r t) (r' : Regs) :
     Mid s l r' { t with regs := r' } :=
-  ⟨rfl, h.ram, h.size, h.nmiOn, h.armed, h.hot, h.age, h.nmis, h.pend, h.irq⟩
+  ⟨rfl, h.ram, h.size, h.nmiOn, h.armed, h.hot, h.age, h.nmis, h.pend, h.irq, h.late⟩
 
 theorem Mid.poke {s : Soft} {l : Log} {r : Regs} {t : Soft} (h : Mid s l r t) (addr : UInt16) (v : UInt8) :
     Mid s ((addr, v) :: l) r (t.poke addr v) := by
   unfold Soft.poke
   by_cases ha : addr < 0x2000
   · simp only [ha, ↓reduceIte]
-    refine ⟨h.regs, ?_, ?_, ?_, ?_, h.hot, h.age, h.nmis, h.pend, h.irq⟩
+    refine ⟨h.regs, ?_, ?_, ?_, ?_, h.hot, h.age, h.nmis, h.pend, h.irq, h.armed⟩
     · intro i hi
       show (t.ram.set! (addr &&& 0x07FF).toNat v)[i]! = _
       rw [ByteArray.getElem!_set! _ _ _ _ (by rw [h.size]; exact ramIdx_lt addr)]
@@ -386,7 +391,7 @@ theorem Mid.poke {s : Soft} {l : Log} {r : Regs} {t : Soft} (h : Mid s l r t) (a
   · simp only [ha, ↓reduceIte]
     by_cases hc : (addr < 0x4000 && addr &&& 7 == 0) = true
     · simp only [hc, ↓reduceIte]
-      refine ⟨h.regs, ?_, h.size, ?_, ?_, h.hot, h.age, h.nmis, h.pend, h.irq⟩
+      refine ⟨h.regs, ?_, h.size, ?_, ?_, h.hot, h.age, h.nmis, h.pend, h.irq, h.armed⟩
       · intro i hi
         simp only [Log.find, ha, decide_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
         exact h.ram i hi
@@ -396,7 +401,7 @@ theorem Mid.poke {s : Soft} {l : Log} {r : Regs} {t : Soft} (h : Mid s l r t) (a
         rw [h.armed]
         cases s.armed <;> cases (v &&& 0x80 != 0) <;> simp
     · simp only [hc, ↓reduceIte]
-      refine ⟨h.regs, ?_, h.size, ?_, ?_, h.hot, h.age, h.nmis, h.pend, h.irq⟩
+      refine ⟨h.regs, ?_, h.size, ?_, ?_, h.hot, h.age, h.nmis, h.pend, h.irq, h.armed⟩
       · intro i hi
         simp only [Log.find, ha, decide_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
         exact h.ram i hi
@@ -531,6 +536,22 @@ theorem Abs.walk_mono {α} (rom : ByteArray) (A : Abs) (nmi : Option Bool) (budg
     | some b => simp only [Abs.walk] at h; exact ih _ _ _ _ _ _ _ h
   | quirk q k ih => intro r l pk sn st st' h; simp only [Abs.walk] at h; exact ih _ _ _ _ _ _ _ h
 
+theorem Soft.poke_mark (s : Soft) : s.poke Log.readMark.1 Log.readMark.2 = s.touch := by
+  unfold Soft.poke Log.readMark
+  rw [if_neg (by decide), if_neg (by decide)]
+  rfl
+
+theorem Mid.touch {s : Soft} {l : Log} {r : Regs} {t : Soft} (h : Mid s l r t) :
+    Mid s (Log.readMark :: l) r t.touch := by
+  rw [← Soft.poke_mark]
+  exact h.poke _ _
+
+theorem Log.late_mono {a b b' : Bool} {l : Log} (hb : b = true → b' = true) (h : Log.late a b l = true) :
+    Log.late a b' l = true := by
+  cases l with
+  | nil => exact hb h
+  | cons _ _ => exact h
+
 /-- Every run of the machine is one of the analyser's runs. -/
 theorem Abs.walk_complete {α} (rom : ByteArray) (A : Abs) (nmi : Option Bool) (budget : Nat) {rr s : Soft}
     (hc : ∀ i, i < 2048 → A.cellOk rr s i) (nmiP : Bool → Prop)
@@ -562,7 +583,7 @@ theorem Abs.walk_complete {α} (rom : ByteArray) (A : Abs) (nmi : Option Bool) (
     exact ih () { t with regs := r' } a s1 r' l pk sn st st' hs (hm.setRegs r') hpk hsn h
   | read addr k ih =>
     intro t a s1 r l pk sn st st' hs hm hpk hsn h
-    have hv : ∃ v, (Soft.isMem addr = true → v = t.peek rom addr) ∧ (k v).soft rom nmiP t a s1 := by
+    have hv : ∃ v, (Soft.isMem addr = true → v = t.peek rom addr) ∧ (k v).soft rom nmiP t.touch a s1 := by
       by_cases hmem : Soft.isMem addr = true
       · simp only [Prog.soft, hmem, ↓reduceIte] at hs
         exact ⟨_, fun _ => rfl, hs⟩
@@ -576,19 +597,19 @@ theorem Abs.walk_complete {α} (rom : ByteArray) (A : Abs) (nmi : Option Bool) (
     · next w hw =>
       rw [hw] at hrv
       subst hrv
-      exact ih v t a s1 r l pk sn st st' hs hm hpk hsn h
+      exact ih v t.touch a s1 r _ pk sn st st' hs hm.touch hpk hsn h
     · next vs hw =>
       rw [hw] at hrv
       exact foldlM_hit (fun st v st' h => A.walk_mono rom nmi budget (k v) _ _ _ _ st st' h) v
-        (fun st st' h => ih v t a s1 r l pk sn st st' hs hm hpk hsn h) vs st st' hrv h
+        (fun st st' h => ih v t.touch a s1 r _ pk sn st st' hs hm.touch hpk hsn h) vs st st' hrv h
     · next i hw =>
       rw [hw] at hrv
-      exact foldlM_hit (fun st w st' h => A.walk_mono rom nmi budget (k w) r l pk ((i, w) :: sn) st st' h) v
-        (fun st st' h => ih v t a s1 r l pk _ st st' hs hm hpk (hsn.cons hrv) h) _ st st' (BSet.mem_bytes v) h
+      exact foldlM_hit (fun st w st' h => A.walk_mono rom nmi budget (k w) r _ pk ((i, w) :: sn) st st' h) v
+        (fun st st' h => ih v t.touch a s1 r _ pk _ st st' hs hm.touch hpk (hsn.cons hrv) h) _ st st' (BSet.mem_bytes v) h
     · next i vs hw =>
       rw [hw] at hrv
-      exact foldlM_hit (fun st w st' h => A.walk_mono rom nmi budget (k w) r l ((i, w) :: pk) sn st st' h) v
-        (fun st st' h => ih v t a s1 r l _ sn st st' hs hm (hpk.cons hrv.2) hsn h) vs st st' hrv.1 h
+      exact foldlM_hit (fun st w st' h => A.walk_mono rom nmi budget (k w) r _ ((i, w) :: pk) sn st st' h) v
+        (fun st st' h => ih v t.touch a s1 r _ _ sn st st' hs hm.touch (hpk.cons hrv.2) hsn h) vs st st' hrv.1 h
   | write addr v k ih =>
     intro t a s1 r l pk sn st st' hs hm hpk hsn h
     simp only [Abs.walk] at h
@@ -615,15 +636,16 @@ def Abs.wf (A : Abs) : Prop := A.ram.size = 2048 ∧ A.tag.size = 2048 ∧ A.sma
 /-- `B` is `A` except for what it says of RAM. -/
 def Abs.sameBut (A B : Abs) : Prop :=
   B.a = A.a ∧ B.x = A.x ∧ B.y = A.y ∧ B.sp = A.sp ∧ B.pc = A.pc ∧ B.ps = A.ps ∧ B.psU = A.psU ∧
-  B.nmiOn = A.nmiOn ∧ B.armed = A.armed ∧ B.hot = A.hot ∧ B.age = A.age ∧ B.nmisMin = A.nmisMin ∧ B.pend = A.pend
+  B.nmiOn = A.nmiOn ∧ B.armed = A.armed ∧ B.hot = A.hot ∧ B.age = A.age ∧ B.nmisMin = A.nmisMin ∧ B.pend = A.pend ∧
+  B.late = A.late
 
-theorem Abs.sameBut.refl (A : Abs) : A.sameBut A := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem Abs.sameBut.refl (A : Abs) : A.sameBut A := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem Abs.sameBut.trans {A B C : Abs} (h1 : A.sameBut B) (h2 : B.sameBut C) : A.sameBut C := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13⟩ := h2
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14⟩ := h2
   exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, b6.trans a6, b7.trans a7, b8.trans a8,
-    b9.trans a9, b10.trans a10, b11.trans a11, b12.trans a12, b13.trans a13⟩
+    b9.trans a9, b10.trans a10, b11.trans a11, b12.trans a12, b13.trans a13, b14.trans a14⟩
 
 theorem Abs.setKnown_sameBut (A : Abs) (i : Nat) (v : UInt8) : A.sameBut (A.setKnown i v) := Abs.sameBut.refl A
 
@@ -775,11 +797,12 @@ theorem Abs.after_sound {A : Abs} {d : Dep} {G : List Out} {B : Abs} (h : A.afte
     (hpk : Agree s o.picks)
     (hram : ∀ i, i < 2048 → s1.ram[i]! = (o.log.find i).getD s.ram[i]!)
     (hnmiOn : s1.nmiOn = (match o.log.ctl with | [] => A.nmiOn | v :: _ => v &&& 0x80 != 0))
-    (harmed : s1.armed = (A.armed || o.log.ctl.any (· &&& 0x80 != 0))) :
+    (harmed : s1.armed = (A.armed || o.log.ctl.any (· &&& 0x80 != 0)))
+    (hlate : s1.late = true → o.log.late A.armed (A.armed || A.late) = true) :
     B.wf ∧ s1.regs.pc = B.pc ∧ s1.regs.sp = B.sp ∧ B.a.has s1.regs.a = true ∧ B.x.has s1.regs.x = true ∧
     B.y.has s1.regs.y = true ∧ (s1.regs.ps ^^^ B.ps) &&& ~~~B.psU = 0 ∧ (∀ i, i < 2048 → B.cellOk rr s1 i) ∧
     s1.nmiOn = B.nmiOn ∧ s1.armed = B.armed ∧ B.hot = A.hot ∧ B.age = A.age ∧ B.nmisMin = A.nmisMin ∧
-    B.pend = A.pend := by
+    B.pend = A.pend ∧ (s1.late = true → B.late = true) := by
   unfold Abs.after at h
   cases G with
   | nil => simp at h
@@ -817,8 +840,8 @@ theorem Abs.after_sound {A : Abs} {d : Dep} {G : List Out} {B : Abs} (h : A.afte
           rw [Abs.cellOk_congr _ rr hsame]
           exact hc2 j hj (hcells j hj))
       rw [h] at hw3 hs3 hc3
-      obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13⟩ := hs2.trans hs3
-      refine ⟨hw3, ?_, ?_, ?_, ?_, ?_, ?_, hc3, ?_, ?_, e10, e11, e12, e13⟩
+      obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14⟩ := hs2.trans hs3
+      refine ⟨hw3, ?_, ?_, ?_, ?_, ?_, ?_, hc3, ?_, ?_, e10, e11, e12, e13, ?_⟩
       · rw [e5]; show s1.regs.pc = h0.regs.pc; rw [← hopc, hp1]
       · rw [e4]; show s1.regs.sp = h0.regs.sp; rw [← hosp, hp2]
       · rw [e1]
@@ -879,6 +902,9 @@ theorem Abs.after_sound {A : Abs} {d : Dep} {G : List Out} {B : Abs} (h : A.afte
         bv_decide
       · rw [e8, hnmiOn, hoctl]; rfl
       · rw [e9, harmed, hoctl]; rfl
+      · intro hl
+        rw [e14]
+        exact List.any_eq_true.mpr ⟨o, hoG, hlate hl⟩
     · exact absurd h (by simp)
 
 /-! ## One step -/
@@ -945,12 +971,13 @@ theorem Abs.grouped_sound (rom : ByteArray) {A : Abs} {d : Dep} {nmi : Option Bo
     (hpc : t.regs.pc = pc) (hsp : t.regs.sp = A.sp)
     (ha : A.a.has t.regs.a = true) (hx : A.x.has t.regs.x = true) (hy : A.y.has t.regs.y = true)
     (hps : (t.regs.ps ^^^ A.ps) &&& ~~~A.psU = 0) (hnmiOn : t.nmiOn = A.nmiOn) (harmed : t.armed = A.armed)
+    (hlate : t.late = true → (A.armed || A.late) = true)
     (hs : p.soft rom nmiP t () s1) :
     ∃ B ∈ L, B.wf ∧ s1.regs.pc = B.pc ∧ s1.regs.sp = B.sp ∧ B.a.has s1.regs.a = true ∧ B.x.has s1.regs.x = true ∧
       B.y.has s1.regs.y = true ∧ (s1.regs.ps ^^^ B.ps) &&& ~~~B.psU = 0 ∧ (∀ i, i < 2048 → B.cellOk rr s1 i) ∧
       s1.nmiOn = B.nmiOn ∧ s1.armed = B.armed ∧ B.hot = A.hot ∧ B.age = A.age ∧ B.nmisMin = A.nmisMin ∧
       B.pend = A.pend ∧ s1.ram.size = 2048 ∧ s1.hot = t.hot ∧ s1.age = t.age ∧ s1.nmis = t.nmis ∧
-      s1.pend = t.pend ∧ s1.irqOk = t.irqOk := by
+      s1.pend = t.pend ∧ s1.irqOk = t.irqOk ∧ (s1.late = true → B.late = true) := by
   obtain ⟨r', hr', hagree⟩ := A.variants_mem d pc t.regs hpc hsp ha hx hy hps
   obtain ⟨r1', hs', hpost⟩ := (hsim t.regs r' hagree).soft rom nmiP t () s1 rfl hs
   unfold Abs.runs at hruns
@@ -968,9 +995,14 @@ theorem Abs.grouped_sound (rom : ByteArray) {A : Abs} {d : Dep} {nmi : Option Bo
   have hreg : o.regs = r1' := hmid.regs.symm
   have h := Abs.after_sound (rr := rr) (s := t) (s1 := s1) (r := t.regs) (r' := r') (o := o) hafter hw hc ha hx hy hps
     hagree (hreg ▸ hpost) hoG hkey hpk hmid.ram (by rw [← hnmiOn]; exact hmid.nmiOn) (by rw [← harmed]; exact hmid.armed)
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
+    (by
+      intro hl
+      have hml : s1.late = Log.late t.armed t.late o.log := hmid.late
+      rw [hml, harmed] at hl
+      exact Log.late_mono hlate hl)
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩ := h
   exact ⟨B, hB, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, hmid.size, hmid.hot, hmid.age,
-    hmid.nmis, hmid.pend, hmid.irq⟩
+    hmid.nmis, hmid.pend, hmid.irq, h15⟩
 
 /-- The pieces `Abs.grouped_sound` gives, put together. -/
 theorem Abs.holds_of_parts {A B : Abs} {rr t s1 : Soft} (hhot : t.hot = A.hot)
@@ -980,8 +1012,8 @@ theorem Abs.holds_of_parts {A B : Abs} {rr t s1 : Soft} (hhot : t.hot = A.hot)
       B.y.has s1.regs.y = true ∧ (s1.regs.ps ^^^ B.ps) &&& ~~~B.psU = 0 ∧ (∀ i, i < 2048 → B.cellOk rr s1 i) ∧
       s1.nmiOn = B.nmiOn ∧ s1.armed = B.armed ∧ B.hot = A.hot ∧ B.age = A.age ∧ B.nmisMin = A.nmisMin ∧
       B.pend = A.pend ∧ s1.ram.size = 2048 ∧ s1.hot = t.hot ∧ s1.age = t.age ∧ s1.nmis = t.nmis ∧
-      s1.pend = t.pend ∧ s1.irqOk = t.irqOk) : B.holds rr s1 := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+      s1.pend = t.pend ∧ s1.irqOk = t.irqOk ∧ (s1.late = true → B.late = true)) : B.holds rr s1 := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21⟩ := h
   exact {
     pc := h2, sp := h3, a := h4, x := h5, y := h6, ps := h7, cells := h8, sizeS := h15
     sizeR := h1.1, sizeT := h1.2.1, sizeM := h1.2.2, nmiOn := h9, armed := h10
@@ -989,25 +1021,26 @@ theorem Abs.holds_of_parts {A B : Abs} {rr t s1 : Soft} (hhot : t.hot = A.hot)
     age := fun n hn => by rw [h17]; exact hage n (h12 ▸ hn)
     nmis := by rw [h13, h18]; exact hnmis
     pend := fun hp => by rw [h14]; exact hpend (h19 ▸ hp)
-    irq := by rw [h20]; exact hirq }
+    irq := by rw [h20]; exact hirq
+    late := h21 }
 
 theorem Abs.holds.wf {A : Abs} {rr s : Soft} (h : A.holds rr s) : A.wf := ⟨h.sizeR, h.sizeT, h.sizeM⟩
 
 theorem Cpu.getOpCode_soft (rom : ByteArray) (nmiP : Bool → Prop) (s : Soft) (a : UInt8) (s' : Soft)
     (hpc : s.regs.pc ≥ 0x8000) (h : Cpu.getOpCode.soft rom nmiP s a s') :
     a = rom[(s.regs.pc.toNat - 0x8000) % rom.size]! ∧
-      s' = { s with regs := { s.regs with pc := s.regs.pc + 1 } } := by
+      s' = { s with regs := { s.regs with pc := s.regs.pc + 1 }, late := s.armed } := by
   have hlt : ¬s.regs.pc < 0x2000 := by bv_decide
   have hmem : Soft.isMem s.regs.pc = true := by simp [Soft.isMem, hpc]
   have h' : (if Soft.isMem s.regs.pc = true then
-      (a = s.peek rom s.regs.pc ∧ s' = { s with regs := { s.regs with pc := s.regs.pc + 1 } })
-      else ∃ v, (a = v ∧ s' = { s with regs := { s.regs with pc := s.regs.pc + 1 } })) := h
+      (a = s.peek rom s.regs.pc ∧ s' = { s with regs := { s.regs with pc := s.regs.pc + 1 }, late := s.armed })
+      else ∃ v, (a = v ∧ s' = { s with regs := { s.regs with pc := s.regs.pc + 1 }, late := s.armed })) := h
   rw [if_pos hmem] at h'
   refine ⟨?_, h'.2⟩
   rw [h'.1]
   simp [Soft.peek, hlt]
 
-theorem Soft.quiet_fields {s' s1 : Soft} (hq : s1 = { s' with regs := s1.regs }) :
+theorem Soft.quiet_fields {s' s1 : Soft} (hq : s1 = { s' with regs := s1.regs, late := s1.late }) :
     s1.ram = s'.ram ∧ s1.nmiOn = s'.nmiOn ∧ s1.armed = s'.armed ∧ s1.hot = s'.hot ∧ s1.age = s'.age ∧
     s1.nmis = s'.nmis ∧ s1.pend = s'.pend ∧ s1.irqOk = s'.irqOk :=
   ⟨(congrArg Soft.ram hq :), (congrArg Soft.nmiOn hq :), (congrArg Soft.armed hq :), (congrArg Soft.hot hq :),
@@ -1034,11 +1067,12 @@ theorem Abs.instrSuccs_sound {rom : ByteArray} {A : Abs} {L : List Abs} {rr s s1
     split at hL
     · next outs hruns =>
       obtain ⟨B, hB, h⟩ := Abs.grouped_sound rom (rr := rr)
-        (t := { s with regs := { s.regs with pc := s.regs.pc + 1 } }) (s1 := s1) hruns hL good.sim
+        (t := { s with regs := { s.regs with pc := s.regs.pc + 1 }, late := s.armed }) (s1 := s1) hruns hL good.sim
         (fun _ => True) (fun _ _ => .inl rfl) hA.wf (fun i hi => (Abs.cellOk_congr A rr rfl).mpr (hA.cells i hi)) hA.sizeS
         (by show s.regs.pc + 1 = A.pc + 1; rw [hA.pc])
-        hA.sp hA.a hA.x hA.y hA.ps hA.nmiOn hA.armed h2
-      exact ⟨B, hB, Abs.holds_of_parts (t := { s with regs := { s.regs with pc := s.regs.pc + 1 } }) hA.hot hA.age
+        hA.sp hA.a hA.x hA.y hA.ps hA.nmiOn hA.armed
+        (fun hl => by have hl : s.armed = true := hl; rw [← hA.armed, hl]; rfl) h2
+      exact ⟨B, hB, Abs.holds_of_parts (t := { s with regs := { s.regs with pc := s.regs.pc + 1 }, late := s.armed }) hA.hot hA.age
         hA.nmis hA.pend hA.irq h⟩
     · next hruns =>
       split at hL
@@ -1046,10 +1080,10 @@ theorem Abs.instrSuccs_sound {rom : ByteArray} {A : Abs} {L : List Abs} {rr s s1
         simp only [Option.some.injEq] at hL
         subst hL
         refine ⟨_, List.mem_singleton.mpr rfl, ?_⟩
-        obtain ⟨hq, hqpc, hqsp⟩ := (good.quiet hp { s.regs with pc := s.regs.pc + 1 }).soft rom _
-          { s with regs := { s.regs with pc := s.regs.pc + 1 } } () s1 rfl h2
+        obtain ⟨hq, hql, hqpc, hqsp⟩ := (good.quiet hp { s.regs with pc := s.regs.pc + 1 }).soft rom _
+          { s with regs := { s.regs with pc := s.regs.pc + 1 }, late := s.armed } () s1 rfl h2
         obtain ⟨r1', _, hpost⟩ := (good.sim _ _ (d.agree_refl { s.regs with pc := s.regs.pc + 1 })).soft rom _
-          { s with regs := { s.regs with pc := s.regs.pc + 1 } } () s1 rfl h2
+          { s with regs := { s.regs with pc := s.regs.pc + 1 }, late := s.armed } () s1 rfl h2
         obtain ⟨_, _, hpa, hpx, hpy, _, hpf, _⟩ := hpost
         obtain ⟨hram, q2, q3, q4, q5, q6, q7, q8⟩ := Soft.quiet_fields hq
         have hram : s1.ram = s.ram := hram
@@ -1087,7 +1121,14 @@ theorem Abs.instrSuccs_sound {rom : ByteArray} {A : Abs} {L : List Abs} {rr s s1
           age := fun n hn => by rw [q5]; exact hA.age n hn
           nmis := by rw [q6]; exact hA.nmis
           pend := fun hp => hA.pend (q7 ▸ hp)
-          irq := q8.trans hA.irq }
+          irq := q8.trans hA.irq
+          late := fun hl => by
+            show (A.armed || A.late) = true
+            have hl' : s.armed = true := by
+              rcases hql with e | e
+              · rw [e] at hl; exact hl
+              · rw [e] at hl; exact hl
+            rw [← hA.armed, hl']; rfl }
       · exact absurd hL (by simp)
 
 theorem Abs.iSet_holds (A : Abs) (s : Soft) (hps : (s.regs.ps ^^^ A.ps) &&& ~~~A.psU = 0) (hi : A.iSet = true) :
@@ -1098,21 +1139,9 @@ theorem Abs.iSet_holds (A : Abs) (s : Soft) (hps : (s.regs.ps ^^^ A.ps) &&& ~~~A
   simp only [Soft.iClear, PSFlags.interrupt, beq_iff_eq, ne_eq]
   bv_decide
 
-theorem Abs.canNmi_holds {A : Abs} {rr s : Soft} (h : A.holds rr s) (hc : s.canNmi = true) : A.canNmi = true := by
-  simp only [Soft.canNmi, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc
-  simp only [Abs.canNmi, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none]
-  rcases hc with hc | ⟨hc1, hc2⟩
-  · exact .inl (h.armed ▸ hc)
-  · refine .inr ⟨h.hot ▸ hc1, ?_⟩
-    cases hage : A.age with
-    | none => rfl
-    | some n =>
-      obtain ⟨e, hn⟩ := h.age n hage
-      omega
-
 /-- The clock after an instruction. -/
 theorem Abs.tick_sound {A B : Abs} {rr s s1 : Soft} (hA : A.holds rr s) (hB : B.holds rr s1) (hAi : A.iSet = true)
-    (hBi : (B.tick A.canNmi).iSet = true) : (B.tick A.canNmi).holds rr (s.tick s1) := by
+    (hBi : (Abs.tick A B).iSet = true) : (Abs.tick A B).holds rr (s.tick s1) := by
   exact {
     pc := hB.pc, sp := hB.sp, a := hB.a, x := hB.x, y := hB.y, ps := hB.ps, cells := hB.cells, sizeS := hB.sizeS
     sizeR := hB.sizeR, sizeT := hB.sizeT, sizeM := hB.sizeM, nmiOn := hB.nmiOn, armed := hB.armed
@@ -1134,10 +1163,22 @@ theorem Abs.tick_sound {A B : Abs} {rr s s1 : Soft} (hA : A.holds rr s) (hB : B.
           omega
         · simp at hn
     nmis := hB.nmis
-    pend := fun hp => Abs.canNmi_holds hA hp
+    pend := fun hp => by
+      have hp : (s1.late || (decide (0 < s.hot) && decide (16 ≤ s.age))) = true := hp
+      show (B.late || (decide (0 < A.hot) && A.age.isNone)) = true
+      simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hp ⊢
+      rcases hp with hp | ⟨hc1, hc2⟩
+      · exact .inl (hB.late hp)
+      · refine .inr ⟨hA.hot ▸ hc1, ?_⟩
+        cases hage : A.age with
+        | none => rfl
+        | some n =>
+          obtain ⟨e, hn⟩ := hA.age n hage
+          omega
+    late := fun hl => Bool.noConfusion (hl : false = true)
     irq := by
       show (s.iClear || s1.iClear) = false
-      rw [Abs.iSet_holds A s hA.ps hAi, Abs.iSet_holds (B.tick A.canNmi) s1 hB.ps hBi]
+      rw [Abs.iSet_holds A s hA.ps hAi, Abs.iSet_holds (Abs.tick A B) s1 hB.ps hBi]
       rfl }
 
 /-- The interrupt sequence, taken as an NMI. -/
@@ -1150,7 +1191,7 @@ theorem Abs.nmi_sound {rom : ByteArray} {A : Abs} {L : List Abs} {rr s s2 : Soft
     obtain ⟨L0, hL0, rfl⟩ := Option.map_eq_some_iff.mp hL
     obtain ⟨B, hB, h⟩ := Abs.grouped_sound rom (rr := rr) (t := s) (s1 := s2) hruns hL0 Dep.irq_good.sim
       (· = true) (fun b hb => .inr (congrArg some (Eq.symm hb))) hA.wf hA.cells hA.sizeS hA.pc hA.sp hA.a hA.x hA.y hA.ps hA.nmiOn
-      hA.armed hs
+      hA.armed (fun hl => by rw [hA.late hl]; simp) hs
     have hB' := Abs.holds_of_parts hA.hot hA.age hA.nmis hA.pend hA.irq h
     refine ⟨B.taken, List.mem_map.mpr ⟨B, hB, rfl⟩, ?_⟩
     exact {
@@ -1164,7 +1205,8 @@ theorem Abs.nmi_sound {rom : ByteArray} {A : Abs} {L : List Abs} {rr s s2 : Soft
         exact ⟨rfl, by decide⟩
       nmis := Nat.succ_le_succ hB'.nmis
       pend := fun hp => Bool.noConfusion (hp : false = true)
-      irq := rfl }
+      irq := rfl
+      late := fun hl => Bool.noConfusion (hl : false = true) }
 
 /-- One step of the machine from a state `A` stands for leads to a state one of
 `A.step`'s answers stands for. -/
@@ -1183,7 +1225,7 @@ theorem Abs.step_sound {rom : ByteArray} {A : Abs} {L : List Abs} {rr s u : Soft
         cases hstep with
         | instr hs =>
           obtain ⟨B, hB, hBh⟩ := Abs.instrSuccs_sound hsuccs hA hpc hs
-          have hmem : B.tick A.canNmi ∈ succs.map (Abs.tick A.canNmi) := List.mem_map.mpr ⟨B, hB, rfl⟩
+          have hmem : Abs.tick A B ∈ succs.map (Abs.tick A) := List.mem_map.mpr ⟨B, hB, rfl⟩
           have hBi := List.all_eq_true.mp hall _ hmem
           have hres := Abs.tick_sound hA hBh hAi hBi
           split at hL
@@ -1258,8 +1300,8 @@ theorem Abs.cellSub_sound {A B : Abs} {rr s : Soft} {i : Nat} (h : A.cellSub B i
 theorem Abs.sub_sound {A B : Abs} {rr s : Soft} (h : A.sub B = true) (hA : A.holds rr s) : B.holds rr s := by
   simp only [Abs.sub, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Option.isNone_iff_eq_none,
     decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpc, hsp⟩, hnmiOn⟩, harmed⟩, hhot⟩, hpend⟩, hsr⟩, hst⟩, hsm⟩, hage⟩, hnmis⟩, ha⟩, hx⟩, hy⟩, hu⟩,
-    hps⟩, hcells⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpc, hsp⟩, hnmiOn⟩, harmed⟩, hhot⟩, hpend⟩, hsr⟩, hst⟩, hsm⟩, hage⟩, hnmis⟩, ha⟩, hx⟩, hy⟩, hu⟩,
+    hps⟩, hcells⟩, hlate⟩ := h
   have hApS := hA.ps
   exact {
     pc := hA.pc.trans hpc, sp := hA.sp.trans hsp
@@ -1274,6 +1316,10 @@ theorem Abs.sub_sound {A B : Abs} {rr s : Soft} (h : A.sub B = true) (hA : A.hol
       · exact hA.age n (hage ▸ hn)
     nmis := Nat.le_trans hnmis hA.nmis
     pend := fun hp => hpend ▸ hA.pend hp
-    irq := hA.irq }
+    irq := hA.irq
+    late := fun hl => by
+      have := hA.late hl
+      rw [this] at hlate
+      simpa using hlate }
 
 end NES

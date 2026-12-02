@@ -15,7 +15,7 @@ def Abs.sameStack (A B : Abs) : Bool :=
 /-- The two are at the same place with the same stack. -/
 def Abs.alike (A B : Abs) : Bool :=
   A.pc == B.pc && A.sp == B.sp && A.nmiOn == B.nmiOn && A.armed == B.armed && A.hot == B.hot && A.pend == B.pend &&
-  A.sameStack B
+  A.late == B.late && A.sameStack B
 
 /-- May two states at the same place be joined? Only if that loses little: the same
 flags, index registers and stack, and at most `n` bytes of RAM known in both and

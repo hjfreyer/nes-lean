@@ -52,6 +52,7 @@ def Abs.ofSoft (s : Soft) : Abs where
   hot := s.hot
   nmisMin := s.nmis
   pend := s.pend
+  late := s.late
 
 theorem Abs.cellOk_known {A : Abs} {rr s : Soft} {i : Nat} (ht : A.tag[i]! = 0) (hr : s.ram[i]! = A.ram[i]!) :
     A.cellOk rr s i := by
@@ -63,7 +64,7 @@ theorem Abs.ofSoft_holds (s rr : Soft) (h1 : s.ram.size = 2048) (h2 : s.irqOk = 
     (Abs.ofSoft s).holds rr s :=
   ⟨rfl, rfl, by simp [Abs.ofSoft, AV.has], by simp [Abs.ofSoft, AV.has], by simp [Abs.ofSoft, AV.has],
    by simp [Abs.ofSoft], fun i hi => Abs.cellOk_known (A := Abs.ofSoft s) (Abs.noTags_get i hi) rfl, h1, h1, Abs.noTags_size,
-   Abs.noSets_size, rfl, rfl, rfl, fun n hn => by simp [Abs.ofSoft] at hn, Nat.le_refl _, id, h2⟩
+   Abs.noSets_size, rfl, rfl, rfl, fun n hn => by simp [Abs.ofSoft] at hn, Nat.le_refl _, id, h2, id⟩
 
 /-- What to show about a game in its frame loop. -/
 structure Hunt where
