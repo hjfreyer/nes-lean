@@ -1,3 +1,4 @@
+import NES.AbsSearch
 import NES
 
 /-!
@@ -201,8 +202,167 @@ def blindFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) 
   IO.println s!"passed {count} frames; differing bytes at the end {T}; most at a frame end {big}"
   return 0
 
+/-- From frame `start`, for `count` frames, list the program counters of instructions
+that read one of the watched RAM cells. -/
+def readsFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) (watch : List Nat) : IO UInt32 := do
+  let pw : PowerOn := {}
+  let mut s := Console.powerOn cart pw {} (inputs.headD {})
+  let mut rest := inputs.drop skip
+  for _ in [1:start] do
+    let (r, s') := Console.advance cart pw (if rest.isEmpty then [{}] else rest) s
+    s := s'
+    rest := r
+  let mut seen : List (UInt16 × Nat) := []
+  for f in [0:count] do
+    let polls := s.ctl.pollCounter
+    let frame := s.ppu.frameCount
+    s := { s with held := { s.held with next := rest.headD {} } }
+    let mut fuel := 40000
+    while fuel > 0 && s.ppu.frameCount == frame do
+      let pc := s.regs.pc
+      if (Cpu.execB.chk s watch).isNone && (Cpu.execB.chk s []).isSome then
+        if !(seen.any (·.1 == pc)) then
+          seen := (pc, start + f) :: seen
+      s := (Cpu.exec s).2
+      fuel := fuel - 1
+    s := (liftHw Apu.endFrame s).2
+    if s.ctl.pollCounter != polls then rest := rest.tail
+  for (pc, f) in seen.reverse do
+    IO.println s!"{pc} first at frame {f}"
+  return 0
+
+def hex (n : Nat) : String := String.mk (Nat.toDigits 16 n)
+
+def NES.Abs.describe (A : Abs) : String :=
+  let unk := (List.range 2048).filter fun i => A.tag[i]! != 0
+  s!"pc {hex A.pc.toNat} sp {hex A.sp.toNat} a {hex A.a.v.toNat}{if A.a.s.isSome then "?" else ""} x {hex A.x.v.toNat}{if A.x.s.isSome then "?" else ""} y {hex A.y.v.toNat}{if A.y.s.isSome then "?" else ""} ps {hex A.ps.toNat} psU {hex A.psU.toNat} nmiOn {A.nmiOn} armed {A.armed} hot {A.hot} age {A.age} nmis {A.nmisMin} unknown {unk.map hex}"
+
+/-- Try the analyser of `NES.Abs` from frame `start` for `count` handler runs. -/
+def softFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) : IO UInt32 := do
+  let pw : PowerOn := {}
+  let mut s := Console.powerOn cart pw {} (inputs.headD {})
+  let mut rest := inputs.drop skip
+  for _ in [1:start] do
+    let (r, s') := Console.advance cart pw (if rest.isEmpty then [{}] else rest) s
+    s := s'
+    rest := r
+  let rom := cart.prgRom
+  let idle := s.regs.pc
+  let mut F : Abs := {
+    a := ⟨s.regs.a, none⟩, x := ⟨s.regs.x, none⟩, y := ⟨s.regs.y, none⟩, sp := s.regs.sp, pc := s.regs.pc,
+    ps := s.regs.ps, ram := s.ram, tag := ByteArray.mk (Array.replicate 2048 0),
+    nmiOn := s.hw.ppu.control.nmiOnVerticalBlank, armed := true, hot := 2, pend := true }
+  IO.println s!"start: {F.describe}"
+  let routines : List UInt16 := [0x8E5C, 0xF2D0]
+  let pol : Policy := { Policy.careful with relax := Abs.forget [0x7A7, 0x7A8, 0x7A9, 0x7AA, 0x7AB, 0x7AC, 0x7AD, 0x777] }
+  let fuelS := ((← IO.getEnv "SOFT_FUEL").bind String.toNat?).getD 2000000
+  let keep : List Nat := [0x75F, 0x75C]
+  let mut sums : List Summary := []
+  let tStart ← IO.monoMsNow
+  let mut totalSteps := 0
+  for j in [0:count+1] do
+    let mark := F.ram[0x09]!
+    let t0 ← IO.monoMsNow
+    let mut S : Search := {}
+    let mut R : Region := { rom := rom, ok := fun _ => true, stop := fun _ => true, limit := count }
+    let mut again := true
+    while again do
+      R := {
+        rom := rom
+        ok := fun A => A.nmisMin > count || (A.tag[0x75F]! == 0 && A.ram[0x75F]! == 0 && A.tag[0x75C]! == 0 && A.ram[0x75C]! == 0)
+        stop := fun A => A.pc == idle && A.tag[0x09]! == 0 && A.ram[0x09]! != mark
+        limit := count
+        sums := sums }
+      S := match R.next F with
+        | some L => R.search pol routines (if j == 1 then 0 else fuelS) { nodes := [F], front := L }
+        | none => { stuck := some F }
+      if j == 1 then
+        let mut go := true
+        let mut n := 0
+        while go && n < fuelS do
+          n := n + 1
+          S := R.search pol routines 1 S
+          if S.front.isEmpty || S.stuck.isSome || S.need.isSome then go := false
+          match S.front.find? (fun (A : Abs) => A.pc == idle && A.tag[9]! == 0 && A.ram[9]! == mark && A.ram[0x6e0]! != F.ram[0x6e0]!) with
+          | some A =>
+            IO.println s!"ODD after {n}: {A.describe.take 200}"
+            IO.println s!"trail {S.trail.map fun (q : UInt16 × UInt8) => hex q.1.toNat}"
+            let d := (List.range 2048).filter fun i => !(A.tag[i]! == 0 && F.tag[i]! == 0 && A.ram[i]! == F.ram[i]!) && !(A.tag[i]! == 1 && F.tag[i]! == 1)
+            IO.println s!"diff {d.map hex}"
+            return 1
+          | none => pure ()
+      match S.need with
+      | some A =>
+        let ta ← IO.monoMsNow
+        match Abs.summarize rom [] keep A 2000000 with
+        | .ok (U, nodes) =>
+          let tb ← IO.monoMsNow
+          IO.println s!"summary for {hex A.pc.toNat} (sp {hex A.sp.toNat}): {nodes.length} nodes, {tb - ta} ms"
+          IO.println s!"   exit: {U.exit.describe}"
+          let touched := (List.range 2048).filter fun i => U.exit.tag[i]! != 2
+          IO.println s!"   touched: {touched.map hex}"
+          sums := U :: sums
+        | .error (why, B) =>
+          IO.println s!"run {j}: no summary for {hex A.pc.toNat}: {why} at {B.describe.take 300}"
+          return 1
+      | none => again := false
+    let t1 ← IO.monoMsNow
+    totalSteps := totalSteps + S.steps
+    if (← IO.getEnv "SOFT_NODES").isSome then
+      IO.println s!"nodes: {S.nodes.reverse.map fun (A : Abs) => hex A.pc.toNat}"
+      for e in S.exits do
+        IO.println s!"   exit: {e.describe}"
+        match S.exits with
+        | e0 :: _ =>
+          let d := (List.range 2048).filter fun i => e.tag[i]! == 0 && e0.tag[i]! == 0 && e.ram[i]! != e0.ram[i]!
+          IO.println s!"      differs from the first at {d.map fun i => (hex i, hex e0.ram[i]!.toNat, hex e.ram[i]!.toNat)}"
+        | [] => pure ()
+    if let some A := S.stuck then
+      IO.println s!"run {j}: stuck at {A.describe}"
+      return 1
+    if !S.front.isEmpty then
+      IO.println s!"run {j}: out of fuel; steps {S.steps} nodes {S.nodes.length} front {S.front.length} exits {S.exits.length}"
+      IO.println s!"nodes: {S.nodes.reverse.map fun (A : Abs) => hex A.pc.toNat}"
+      IO.println s!"front: {S.front.map fun (A : Abs) => (hex A.pc.toNat, hex A.sp.toNat, A.nmisMin)}"
+      let cellStr := fun (A : Abs) (i : Nat) => match A.cell i with
+        | some st => s!"{st.toList.map fun (v : UInt8) => hex v.toNat}"
+        | none => if A.tag[i]! == 2 then "same" else "any"
+      let idles := (S.front ++ S.nodes).filter fun (A : Abs) => A.pc == idle
+      IO.println s!"mark {hex mark.toNat}"
+      for A in idles.take 60 do
+        IO.println s!"idle x {hex A.x.v.toNat} y {hex A.y.v.toNat} nmis {A.nmisMin} fc {cellStr A 9} 776 {cellStr A 0x776} 777 {cellStr A 0x777} 6e0 {cellStr A 0x6e0} 773 {cellStr A 0x773} 300 {cellStr A 0x300} 301 {cellStr A 0x301} fa {cellStr A 0xfa} 0 {cellStr A 0} 1 {cellStr A 1} 6fc {cellStr A 0x6fc} 1fb {cellStr A 0x1fb} 4ad {cellStr A 0x4ad}"
+      return 1
+    match S.exits with
+    | [] =>
+      let okc := R.check S.nodes [] 2000000
+      let t2 ← IO.monoMsNow
+      IO.println s!"run {j}: no exits; nodes {S.nodes.length} steps {S.steps} check {okc}; total {t2 - tStart} ms, {totalSteps} steps"
+      return 0
+    | e :: es =>
+      let F' := es.foldl Abs.join e
+      let okc := R.check S.nodes [F'] 2000000
+      let t2 ← IO.monoMsNow
+      if j < 3 || j % 50 == 0 || !okc || (← IO.getEnv "SOFT_ALL").isSome then
+        IO.println s!"run {j}: nodes {S.nodes.length} exits {S.exits.length} steps {S.steps} search {t1 - t0} ms check {t2 - t1} ms {okc}"
+        IO.println s!"   next: {F'.describe}"
+      if !okc then return 1
+      F := F'
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["--soft", rom, movie, skip, start, count] =>
+    let file ← IO.FS.readBinFile rom
+    let inputs := (parseFm2 (← IO.FS.readFile movie)).toList
+    let some cart := Cartridge.ofINes file {}
+      | IO.eprintln "not an iNES image of mapper 0"; return 1
+    softFrom cart inputs skip.toNat! start.toNat! count.toNat!
+  | "--reads" :: rom :: movie :: skip :: start :: count :: watch =>
+    let file ← IO.FS.readBinFile rom
+    let inputs := (parseFm2 (← IO.FS.readFile movie)).toList
+    let some cart := Cartridge.ofINes file {}
+      | IO.eprintln "not an iNES image of mapper 0"; return 1
+    readsFrom cart inputs skip.toNat! start.toNat! count.toNat! (watch.map String.toNat!)
   | "--watch" :: rom :: movie :: skip :: start :: count :: watch =>
     let file ← IO.FS.readBinFile rom
     let inputs := (parseFm2 (← IO.FS.readFile movie)).toList
