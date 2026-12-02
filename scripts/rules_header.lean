@@ -155,6 +155,12 @@ theorem PSFlags.zero_ne : (0 = PSFlags.zero) = False := by decide
 theorem PSFlags.negative_ne : (0 = PSFlags.negative) = False := by decide
 theorem PSFlags.carry_ne : (0 = PSFlags.carry) = False := by decide
 
+theorem PSFlags.clrC_I (ps : UInt8) : ps &&& ~~~PSFlags.carry &&& PSFlags.interrupt = ps &&& PSFlags.interrupt := by
+  simp only [PSFlags.interrupt, PSFlags.carry]; bv_decide
+
+theorem PSFlags.clrC_C (ps : UInt8) : ps &&& ~~~PSFlags.carry &&& PSFlags.carry = 0 := by
+  simp only [PSFlags.carry]; bv_decide
+
 /-- After a compare, N is the top bit of the difference. Not in `step_rules`' own set: hand
 it over where a branch on N follows a compare. -/
 theorem Cpu.cmpFlags_N (ps r v : UInt8) :

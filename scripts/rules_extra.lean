@@ -269,7 +269,7 @@ macro "step_rules" "[" fs:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
     foldAdd8, foldSub8, foldAnd8, foldOr8, foldShl8, foldShr8, foldToNat8,
     UInt16.reduceLE, UInt16.reduceLT, UInt16.reduceGE, reduceToUInt16, reduceToUInt8, reduceEqU16, reduceEqU8,
     Nat.reduceAdd, Nat.reduceSub, Nat.reduceMul, Nat.reduceMod, Nat.reduceLT, Nat.reduceLeDiff,
-    Cpu.znClear_I, Cpu.zn_I, shiftPS_I, Cpu.cmpFlags_I, Cpu.adcPS_I, Cpu.cmpFlags_Z, PSFlags.zero_ne, lsrPS, aslPS, rolPS, rorPS, Port.tick, Port.strobe, Port.read, Trail.run_run, relTarget, absAddr,
+    Cpu.znClear_I, Cpu.zn_I, shiftPS_I, Cpu.cmpFlags_I, Cpu.adcPS_I, PSFlags.clrC_I, PSFlags.setC_I, Cpu.cmpFlags_Z, PSFlags.zero_ne, lsrPS, aslPS, rolPS, rorPS, Port.tick, Port.strobe, Port.read, Trail.run_run, relTarget, absAddr,
     Mem.canRead_ram, Mem.canRead_rom, Mem.canRead_4016, Mem.canRead_4017, Mem.canWrite_ram, Mem.canWrite_4016, Mem.rval, Mem.rport, Mem.rtick, Mem.wram, Mem.wport, Mem.wtick, rtsAddr,
     ne_eq, not_false_eq_true, true_or, or_true, or_false, false_or, and_true, true_and, ge_iff_le,
     ite_true, ite_false, reduceCtorEq,
