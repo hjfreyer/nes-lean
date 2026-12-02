@@ -160,11 +160,10 @@ def Dep.forOp : Op → Option Dep
   | .tya => some { ry := true, wa := true, wps := 0x82 }
   | _ => none
 
-/-- The table for an opcode: the operation's entry, plus the index register its
-addressing mode adds. -/
-def depOf (op : UInt8) : Option Dep :=
-  let mode := addrModeTable[op.toNat]!
-  match Dep.forOp opTable[op.toNat]! with
+/-- The table for an operation in an addressing mode: the operation's entry, plus the
+index register the mode adds. -/
+def Dep.forMode (o : Op) (mode : AddrMode) : Option Dep :=
+  match Dep.forOp o with
   | none => none
   | some d =>
     let d := match mode with
@@ -177,14 +176,19 @@ def depOf (op : UInt8) : Option Dep :=
       | _ => 3
     some { d with len := len }
 
+/-- The table for an opcode. -/
+def depOf (op : UInt8) : Option Dep := Dep.forMode opTable[op.toNat]! addrModeTable[op.toNat]!
+
 /-- The interrupt sequence pushes the whole status byte and sets I. -/
 def Dep.irq : Dep := { rps := 0xFF, wps := 0x04 }
 
-/-- The instruction after its opcode byte. -/
-def Cpu.body (op : UInt8) : Prog Unit := do
-  let mode := addrModeTable[op.toNat]!
+/-- An operation in an addressing mode, after its opcode byte. -/
+def Cpu.bodyOf (o : Op) (mode : AddrMode) : Prog Unit := do
   let operand ← Cpu.fetchOperand mode
-  Cpu.execOp opTable[op.toNat]! mode operand
+  Cpu.execOp o mode operand
+
+/-- The instruction after its opcode byte. -/
+def Cpu.body (op : UInt8) : Prog Unit := Cpu.bodyOf opTable[op.toNat]! addrModeTable[op.toNat]!
 
 /-! ## Running an instruction on every case -/
 
