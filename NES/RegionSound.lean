@@ -397,7 +397,7 @@ theorem Region.chain_sound {rom : ByteArray} {ok : Abs → Bool} {limit : Nat} {
   | zero => intro F h; exact absurd h (by simp [Region.chain])
   | succ n ih =>
     intro F h
-    rw [Region.chain, Bool.and_eq_true] at h
+    rw [Region.chain, Region.link, Bool.and_eq_true] at h
     obtain ⟨hF, h⟩ := h
     obtain ⟨N, hN, hsub⟩ := List.any_eq_true.mp hF
     split at h

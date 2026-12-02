@@ -460,18 +460,22 @@ def Summary.check (rom : ByteArray) (U : Summary) (nodes : List Abs) (fuel : Nat
   U.entry.sub U.entry && U.entry.nmisMin == 0 && nodes.any U.entry.sub &&
   (Summary.region rom U.keep U.exit.pc U.exit.sp).check nodes [U.exit] fuel
 
+/-- One link of a chain: `S` is what the search proposed for the region from `F`, and
+`k` checks the rest of the chain from where this region stops. -/
+def Region.link (R : Region) (fuel : Nat) (F : Abs) (S : List Abs × List Abs) (k : Abs → Bool) : Bool :=
+  S.1.any F.sub &&
+  match S.2 with
+  | [] => R.check S.1 [] fuel
+  | e :: es => R.check S.1 [es.foldl Abs.join e] fuel && k (es.foldl Abs.join e)
+
 /-- A chain of regions, each starting where the one before stopped. `search` proposes
 the nodes and the stopping states of a region; nothing is assumed of it. -/
 def Region.chain (rom : ByteArray) (ok : Abs → Bool) (limit : Nat) (sums : List Summary)
     (stopOf : Abs → Abs → Bool) (search : Region → Abs → List Abs × List Abs) (fuel : Nat) : Nat → Abs → Bool
   | 0, _ => false
   | n + 1, F =>
-    (search { rom, ok, stop := stopOf F, limit, sums } F).1.any F.sub &&
-    match (search { rom, ok, stop := stopOf F, limit, sums } F).2 with
-    | [] => Region.check { rom, ok, stop := stopOf F, limit, sums } (search { rom, ok, stop := stopOf F, limit, sums } F).1 [] fuel
-    | e :: es =>
-      Region.check { rom, ok, stop := stopOf F, limit, sums } (search { rom, ok, stop := stopOf F, limit, sums } F).1
-        [es.foldl Abs.join e] fuel &&
-      Region.chain rom ok limit sums stopOf search fuel n (es.foldl Abs.join e)
+    Region.link { rom, ok, stop := stopOf F, limit, sums } fuel F
+      (search { rom, ok, stop := stopOf F, limit, sums } F)
+      (Region.chain rom ok limit sums stopOf search fuel n)
 
 end NES
