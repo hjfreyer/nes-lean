@@ -294,7 +294,7 @@ def softFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) :
       match S.need with
       | some A =>
         let ta ← IO.monoMsNow
-        match Abs.summarize rom [] keep A 2000000 with
+        match Abs.summarize rom keep A 2000000 with
         | .ok (U, nodes) =>
           let tb ← IO.monoMsNow
           IO.println s!"summary for {hex A.pc.toNat} (sp {hex A.sp.toNat}): {nodes.length} nodes, {tb - ta} ms"

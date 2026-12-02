@@ -116,18 +116,13 @@ def Abs.blank (A : Abs) : Abs :=
 
 /-- Work out a summary for the routine `A` is entering. `keep`: bytes it must leave alone.
 On failure, the state where it went wrong. -/
-def Abs.summarize (rom : ByteArray) (sums : List Summary) (keep : List Nat) (A : Abs) (fuel : Nat) :
+def Abs.summarize (rom : ByteArray) (keep : List Nat) (A : Abs) (fuel : Nat) :
     Except (String × Abs) (Summary × List Abs) :=
   let i := 0x100 + A.sp.toNat
   if A.tag[i + 1]! != 0 || A.tag[i + 2]! != 0 || i + 2 > 0x1FF then .error ("return address unknown", A) else
   let ret : UInt16 := (A.ram[i + 1]!.toUInt16 ||| (A.ram[i + 2]!.toUInt16 <<< 8)) + 1
   let E := A.blank
-  let R : Region := {
-    rom := rom
-    ok := fun B => !B.pend && keep.all fun c => B.tag[c]! == 2
-    stop := fun B => B.pc == ret && B.sp == A.sp + 2
-    limit := 0
-    sums := sums }
+  let R := Summary.region rom keep ret (A.sp + 2)
   match R.next E with
   | none => .error ("stuck at entry", E)
   | some L =>
@@ -137,7 +132,33 @@ def Abs.summarize (rom : ByteArray) (sums : List Summary) (keep : List Nat) (A :
     | none, b :: _, _ => .error ("out of fuel", b)
     | none, [], [] => .error ("never returns", E)
     | none, [], e :: es =>
-      let X := es.foldl Abs.join e
-      if R.check S.nodes [X] fuel then .ok (⟨E, X, keep⟩, S.nodes) else .error ("check failed", X)
+      let U : Summary := ⟨E, es.foldl Abs.join e, keep⟩
+      if U.check rom S.nodes fuel then .ok (U, S.nodes) else .error ("check failed", U.exit)
+
+/-- The nodes and stopping states of the region that starts at `F`, as the search finds
+them. On failure, nothing useful. -/
+def Region.find (P : Policy) (routines : List UInt16) (fuel : Nat) (R : Region) (F : Abs) : List Abs × List Abs :=
+  match R.next F with
+  | none => ([], [])
+  | some L =>
+    let S := R.search P routines fuel { nodes := [F], front := L }
+    if S.stuck.isSome || S.need.isSome || !S.front.isEmpty then ([], []) else (S.nodes, S.exits)
+
+/-- Summaries for the routines the search runs into from `F`, each with the nodes that
+witness it. -/
+def Region.findSums (P : Policy) (routines : List UInt16) (keep : List Nat) (fuel : Nat) (R : Region) (F : Abs) :
+    Nat → List (Summary × List Abs) → List (Summary × List Abs)
+  | 0, acc => acc
+  | n + 1, acc =>
+    let R' : Region := { R with sums := acc.map fun (p : Summary × List Abs) => p.1 }
+    match R'.next F with
+    | none => acc
+    | some L =>
+      match (R'.search P routines fuel { nodes := [F], front := L }).need with
+      | none => acc
+      | some A =>
+        match A.summarize R.rom keep fuel with
+        | .ok p => Region.findSums P routines keep fuel R F n (p :: acc)
+        | .error _ => acc
 
 end NES

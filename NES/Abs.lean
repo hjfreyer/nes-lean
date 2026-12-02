@@ -390,19 +390,20 @@ def Summary.applies (U : Summary) (A : Abs) : Bool :=
     let t := E.tag[i]!
     if t == 2 then true else if t == 0 then A.tag[i]! == 0 && A.ram[i]! == E.ram[i]! else false) 2048
 
+/-- One byte of the state after the routine. -/
+def Summary.applyCell (X B : Abs) (i : Nat) : Abs :=
+  if X.tag[i]! == 2 then B
+  else if X.tag[i]! == 0 then B.setKnown i X.ram[i]!
+  else if X.tag[i]! == 1 then { B with tag := B.tag.set! i 1 }
+  else { B with tag := B.tag.set! i 3, small := B.small.set! i X.small[i]! }
+
 /-- The state after the routine: what the summary's exit says, and the caller's own bytes
 where the routine touched nothing. -/
 def Summary.apply (U : Summary) (A : Abs) : Abs :=
-  let X := U.exit
-  let B : Abs := { A with
-    a := X.a, x := X.x, y := X.y, sp := X.sp, pc := X.pc, ps := X.ps, psU := X.psU,
-    nmiOn := X.nmiOn, armed := X.armed, hot := X.hot, age := none, pend := X.pend }
-  foldBelow (fun B i =>
-    let t := X.tag[i]!
-    if t == 2 then B
-    else if t == 0 then B.setKnown i X.ram[i]!
-    else if t == 1 then { B with tag := B.tag.set! i 1 }
-    else { B with tag := B.tag.set! i 3, small := B.small.set! i X.small[i]! }) 2048 B
+  foldBelow (Summary.applyCell U.exit) 2048 { A with
+    a := U.exit.a, x := U.exit.x, y := U.exit.y, sp := U.exit.sp, pc := U.exit.pc, ps := U.exit.ps,
+    psU := U.exit.psU, nmiOn := U.exit.nmiOn, armed := U.exit.armed, hot := U.exit.hot, age := none,
+    pend := U.exit.pend }
 
 /-! ## Regions
 
@@ -430,9 +431,9 @@ the limit. -/
 def Region.chase (R : Region) (nodes exits : List Abs) : Nat → Abs → Bool
   | 0, _ => false
   | f + 1, A =>
-    if A.nmisMin > R.limit then true
-    else R.ok A && (
-      if R.stop A then exits.any A.sub
+    R.ok A && (
+      if A.nmisMin > R.limit then true
+      else if R.stop A then exits.any A.sub
       else if nodes.any A.sub then true
       else match R.next A with
         | none => false
@@ -445,5 +446,32 @@ def Region.check (R : Region) (nodes exits : List Abs) (fuel : Nat) : Bool :=
     match R.next N with
     | none => false
     | some L => L.all (R.chase nodes exits fuel)
+
+/-- The region a routine's summary is checked on: from the entry until it returns to
+`pc` with stack pointer `sp`, with no NMI possible and the bytes of `keep` untouched. -/
+def Summary.region (rom : ByteArray) (keep : List Nat) (pc : UInt16) (sp : UInt8) : Region where
+  rom := rom
+  ok := fun B => !B.pend && B.nmisMin == 0 && keep.all fun c => B.tag[c]! == 2
+  stop := fun B => B.pc == pc && B.sp == sp
+  limit := 0
+
+/-- The summary is right, as witnessed by `nodes`. -/
+def Summary.check (rom : ByteArray) (U : Summary) (nodes : List Abs) (fuel : Nat) : Bool :=
+  U.entry.sub U.entry && U.entry.nmisMin == 0 && nodes.any U.entry.sub &&
+  (Summary.region rom U.keep U.exit.pc U.exit.sp).check nodes [U.exit] fuel
+
+/-- A chain of regions, each starting where the one before stopped. `search` proposes
+the nodes and the stopping states of a region; nothing is assumed of it. -/
+def Region.chain (rom : ByteArray) (ok : Abs → Bool) (limit : Nat) (sums : List Summary)
+    (stopOf : Abs → Abs → Bool) (search : Region → Abs → List Abs × List Abs) (fuel : Nat) : Nat → Abs → Bool
+  | 0, _ => false
+  | n + 1, F =>
+    (search { rom, ok, stop := stopOf F, limit, sums } F).1.any F.sub &&
+    match (search { rom, ok, stop := stopOf F, limit, sums } F).2 with
+    | [] => Region.check { rom, ok, stop := stopOf F, limit, sums } (search { rom, ok, stop := stopOf F, limit, sums } F).1 [] fuel
+    | e :: es =>
+      Region.check { rom, ok, stop := stopOf F, limit, sums } (search { rom, ok, stop := stopOf F, limit, sums } F).1
+        [es.foldl Abs.join e] fuel &&
+      Region.chain rom ok limit sums stopOf search fuel n (es.foldl Abs.join e)
 
 end NES
