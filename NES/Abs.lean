@@ -208,9 +208,12 @@ a case of its own for RAM byte `i`. -/
 inductive Vals where
   | one (v : UInt8)
   | many (vs : List UInt8)
+  /-- any byte, and RAM byte `i` reads the same for the rest of the instruction -/
+  | same (i : Nat)
   | pick (i : Nat) (vs : List UInt8)
 
-def Abs.readVals (rom : ByteArray) (A : Abs) (addr : UInt16) (l : Log) (picks : List (Nat × UInt8)) : Vals :=
+/-- `seen`: bytes of RAM the instruction has already read without knowing them. -/
+def Abs.readVals (rom : ByteArray) (A : Abs) (addr : UInt16) (l : Log) (picks seen : List (Nat × UInt8)) : Vals :=
   if addr < 0x2000 then
     let i := (addr &&& 0x07FF).toNat
     match l.find i with
@@ -218,7 +221,10 @@ def Abs.readVals (rom : ByteArray) (A : Abs) (addr : UInt16) (l : Log) (picks : 
     | none =>
       let t := A.tag[i]!
       if t == 0 then .one A.ram[i]!
-      else if t < 3 then .many BSet.bytes
+      else if t < 3 then
+        match seen.find? (·.1 == i) with
+        | some (_, v) => .one v
+        | none => .same i
       else match picks.find? (·.1 == i) with
         | some (_, v) => .one v
         | none => .pick i (A.sets[t.toNat - 3]!).toList
@@ -233,22 +239,23 @@ def Abs.pureBudget : Nat := 600
 /-- Every run of `p` from registers `r`, added to `acc`. `none`: too many, or the program
 asks something the analyser does not answer. -/
 def Abs.walk {α} (rom : ByteArray) (A : Abs) (nmi : Option Bool) (budget : Nat) :
-    Prog α → Regs → Log → List (Nat × UInt8) → List Out × Nat → Option (List Out × Nat)
-  | .done _, r, l, p, (acc, n) => if n ≥ budget then none else some (⟨r, l, p⟩ :: acc, n + 1)
-  | .getRegs f, r, l, p, st => walk rom A nmi budget (f r) r l p st
-  | .setRegs r' f, _, l, p, st => walk rom A nmi budget (f ()) r' l p st
-  | .read addr f, r, l, p, st =>
-    match A.readVals rom addr l p with
-    | .one v => walk rom A nmi budget (f v) r l p st
-    | .many vs => vs.foldlM (fun st v => walk rom A nmi budget (f v) r l p st) st
-    | .pick i vs => vs.foldlM (fun st v => walk rom A nmi budget (f v) r l ((i, v) :: p) st) st
-  | .write addr v f, r, l, p, st => walk rom A nmi budget (f ()) r ((addr, v) :: l) p st
-  | .cycle _, _, _, _, _ => none
-  | .takeNmi f, r, l, p, st =>
+    Prog α → Regs → Log → List (Nat × UInt8) → List (Nat × UInt8) → List Out × Nat → Option (List Out × Nat)
+  | .done _, r, l, p, _, (acc, n) => if n ≥ budget then none else some (⟨r, l, p⟩ :: acc, n + 1)
+  | .getRegs f, r, l, p, sn, st => walk rom A nmi budget (f r) r l p sn st
+  | .setRegs r' f, _, l, p, sn, st => walk rom A nmi budget (f ()) r' l p sn st
+  | .read addr f, r, l, p, sn, st =>
+    match A.readVals rom addr l p sn with
+    | .one v => walk rom A nmi budget (f v) r l p sn st
+    | .many vs => vs.foldlM (fun st v => walk rom A nmi budget (f v) r l p sn st) st
+    | .same i => BSet.bytes.foldlM (fun st v => walk rom A nmi budget (f v) r l p ((i, v) :: sn) st) st
+    | .pick i vs => vs.foldlM (fun st v => walk rom A nmi budget (f v) r l ((i, v) :: p) sn st) st
+  | .write addr v f, r, l, p, sn, st => walk rom A nmi budget (f ()) r ((addr, v) :: l) p sn st
+  | .cycle _, _, _, _, _, _ => none
+  | .takeNmi f, r, l, p, sn, st =>
     match nmi with
-    | some b => walk rom A nmi budget (f b) r l p st
+    | some b => walk rom A nmi budget (f b) r l p sn st
     | none => none
-  | .quirk _ f, r, l, p, st => walk rom A nmi budget (f ()) r l p st
+  | .quirk _ f, r, l, p, sn, st => walk rom A nmi budget (f ()) r l p sn st
 
 /-- `base` with every choice of the bits of `m`. -/
 def bitChoices (m base : UInt8) : List UInt8 :=
@@ -340,7 +347,7 @@ def groupOuts (d : Dep) (outs : List Out) : List (Out × List Out) :=
 
 /-- All runs of `p` from this state. -/
 def Abs.runs {α} (rom : ByteArray) (A : Abs) (d : Dep) (nmi : Option Bool) (p : Prog α) (pc : UInt16) : Option (List Out) :=
-  ((A.variants d pc).foldlM (fun st r => A.walk rom nmi (if d.pure then Abs.pureBudget else Abs.budget) p r [] [] st)
+  ((A.variants d pc).foldlM (fun st r => A.walk rom nmi (if d.pure then Abs.pureBudget else Abs.budget) p r [] [] [] st)
     ([], 0)).map (·.1)
 
 /-- Is the I flag known to be set? -/
