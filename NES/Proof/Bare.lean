@@ -1,6 +1,5 @@
 import NES.Proof.Triples
-open Std.Do
-set_option linter.deprecated false
+open Std.WP
 
 /-! # The bare machine
 
@@ -199,13 +198,13 @@ def PortOk (p : Port) (v : PadsView) (h : Held) : Prop :=
 
 /-- The console looks like the bare machine `b` with cartridge `k`, hardware aside, and
 nothing can disturb a program that stays on the bare machine. -/
-abbrev Sees (k : Cartridge) (b : Bare) : Assertion (.arg Console .pure) :=
-  fun s => ⌜s.ram = b.ram ∧ s.hw.cart = k ∧ s.regs = b.regs ∧ s.hw.cpu.noDma ∧
+@[simp] def Sees (k : Cartridge) (b : Bare) : Console → Prop :=
+  fun s => s.ram = b.ram ∧ s.hw.cart = k ∧ s.regs = b.regs ∧ s.hw.cpu.noDma ∧
     s.hw.apu.dmc.bytesRemaining = 0 ∧ s.hw.ppu.control.nmiOnVerticalBlank = false ∧
-    s.bus = b.bus ∧ PortOk b.port s.hw.ctl.view s.held⌝
+    s.bus = b.bus ∧ PortOk b.port s.hw.ctl.view s.held
 
 /-- The same, and the hardware is exactly the bare machine's. -/
-abbrev SeesHw (k : Cartridge) (b : Bare) : Assertion (.arg Console .pure) :=
-  fun s => ⌜(Sees k b s).down ∧ s.hw = b.hw.val⌝
+@[simp] def SeesHw (k : Cartridge) (b : Bare) : Console → Prop :=
+  fun s => Sees k b s ∧ s.hw = b.hw.val
 
 end NES

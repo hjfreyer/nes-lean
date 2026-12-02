@@ -1,6 +1,6 @@
 import NES.Proof.BlindFrame
 import NES.Proof.Trail
-open Std.Do
+open Std.WP
 
 /-! # From two bare-machine runs to two consoles
 
@@ -38,7 +38,7 @@ theorem Console.quiet_iff (k : Cartridge) (s : Console) : s.quiet k = true ↔
      s.held.resetPressed = s.held.next.reset ∧ s.held.powerPressed = s.held.next.power) := by
   simp [Console.quiet, and_assoc]
 
-theorem Console.sees_bare (k : Cartridge) (s : Console) (h : s.quiet k = true) : (SeesHw s.hw.cart s.bare s).down := by
+theorem Console.sees_bare (k : Cartridge) (s : Console) (h : s.quiet k = true) : SeesHw s.hw.cart s.bare s := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, _⟩ := (Console.quiet_iff k s).mp h
   refine ⟨⟨rfl, rfl, rfl, h2, h3, h4, rfl, rfl, h6.symm, rfl, h7.symm, rfl, rfl, ?_⟩, rfl⟩
   show s.hw.ctl.view = _
@@ -46,10 +46,8 @@ theorem Console.sees_bare (k : Cartridge) (s : Console) (h : s.quiet k = true) :
   rfl
 
 theorem Cpu.execs_sees (k : Cartridge) (n : Nat) (b b' : Bare) (h : Bare.steps k n b = some b')
-    (s : Console) (hs : (SeesHw k b s).down) : (SeesHw k b' (Cpu.execs n s).2).down := by
-  have w := Cpu.execs_bare k n b b' h s hs
-  simp [wp, StateT.run, Id.run] at w
-  exact w
+    (s : Console) (hs : SeesHw k b s) : SeesHw k b' (Cpu.execs n s).2 :=
+  Cpu.execs_bare k n b b' h s hs
 
 /-! ## Two things every instruction keeps -/
 
