@@ -1,4 +1,4 @@
-# Risk classification for `NES/Proof/` (machines for proving, bridges, tools)
+# `NES/Proof/`: machines for proving, bridges, tools
 
 Everything in nes-lean that is not the console model:
 
@@ -26,8 +26,7 @@ allows one.
 ## Rules for this directory
 
 - No `sorry`, `axiom`, `opaque`, `unsafe`, `implemented_by` or `extern`. A lemma that is
-  not proved yet is a hypothesis of the theorem that needs it. One exception predates
-  this rule: `Partial.frameAny_sound` in `Partial.lean`, which nothing proved rests on.
+  not proved yet is a hypothesis of the theorem that needs it.
 - `native_decide` and `bv_decide` trust the Lean compiler as well as the kernel. Use them
   where an evaluation is the proof, and expect `#print axioms` of anything downstream to
   list `Lean.ofReduceBool` and `Lean.trustCompiler`.

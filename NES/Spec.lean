@@ -1,3 +1,3 @@
 import NES.Spec.Console
 
-/-! The specification: the console model. See `NES/Spec/RISK.md`. -/
+/-! The specification: the console model. See `NES/Spec/README.md`. -/

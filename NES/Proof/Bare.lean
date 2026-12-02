@@ -141,8 +141,6 @@ theorem val_run (t : Trail) (l : List Tick) : (t.run l).val = t.val.run l := by
 /-- A trail that starts here. -/
 def _root_.NES.Hw.trail (h : Hw) : Trail := { start := h }
 
-theorem _root_.NES.Hw.trail_val (h : Hw) : h.trail.val = h := rfl
-
 end Trail
 
 /-- The bare machine. The ROM is fixed. `hw` is the hardware, which the program cannot
