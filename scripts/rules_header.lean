@@ -1,5 +1,5 @@
-import NES.Step
-import NES.RuleAttr
+import NES.Proof.Step
+import NES.Proof.RuleAttr
 
 /-! # One rule per opcode
 
@@ -15,7 +15,7 @@ RAM, ROM and the controller ports alike. They compute once the address is a numb
 
 A rule's side conditions are settled by `simp` itself, and there a rewrite that holds by
 computation alone is not accepted unless it carries a proof. That is why `step_rules`
-folds literals with the simprocs of `NES/RuleAttr.lean` and not the built-in ones, and
+folds literals with the simprocs of `NES/Proof/RuleAttr.lean` and not the built-in ones, and
 why the conditions are stated with plain comparisons or with predicates that have
 introduction lemmas (`Mem.canRead_ram`, ...) rather than definitions to unfold.
 

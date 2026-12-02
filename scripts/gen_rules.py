@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes NES/Rules.lean: one rule per opcode of the bare machine.
+"""Writes NES/Proof/Rules.lean: one rule per opcode of the bare machine.
 
 The rules for the regular opcode families (loads, logic, compares, stores, transfers)
 are generated from the tables below. `rules_header.lean` holds what comes before them
@@ -196,5 +196,5 @@ HEADER = open("scripts/rules_header.lean").read()
 def main():
     gen_implied(); gen_read(); gen_store(); gen_indexed_zp()
     extra = open("scripts/rules_extra.lean").read()
-    open("NES/Rules.lean", "w").write(HEADER + "\n" + "\n".join(OUT) + "\n" + extra + "\nend NES\n")
+    open("NES/Proof/Rules.lean", "w").write(HEADER + "\n" + "\n".join(OUT) + "\n" + extra + "\nend NES\n")
 main()
