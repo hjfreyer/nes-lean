@@ -128,6 +128,17 @@ theorem zp_idx (v : UInt8) : v.toNat &&& 2047 = v.toNat := by
   have h : v.toNat &&& 2047 = v.toNat % 2048 := Nat.and_two_pow_sub_one_eq_mod v.toNat 11
   have := v.toNat_lt; omega
 
+theorem mod256_idx (n : Nat) : n % 256 &&& 2047 = n % 256 := by
+  have h : n % 256 < 2 ^ 11 := by omega
+  exact Nat.and_two_pow_sub_one_of_lt_two_pow h
+
+theorem zp1_lt (v : UInt8) : v.toUInt16 + 1 < 0x2000 := by
+  rw [UInt16.lt_iff_toNat_lt]; simp; have := v.toNat_lt; omega
+
+theorem zp1_idx (v : UInt8) : (v.toNat + 1) % 65536 &&& 2047 = v.toNat + 1 := by
+  have h : (v.toNat + 1) % 65536 &&& 2047 = (v.toNat + 1) % 65536 % 2048 := Nat.and_two_pow_sub_one_eq_mod _ 11
+  have := v.toNat_lt; omega
+
 /-- The status byte after a compare of `reg` with `value`: C, Z and N from the
 comparison, the rest kept. -/
 def Cpu.cmpFlags (ps reg value : UInt8) : UInt8 :=
@@ -930,6 +941,249 @@ are in ROM, and that the I flag is set. Operand bytes appear in the result as
         (Mem.wport (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) y port.tick.tick.tick) (hw.run [.R, .R, .R, Mem.wtick (absAddr (busByte ram k (pc + 1)) (busByte ram k (pc + 1 + 1))) y])) := by
   have h3 := Mem.canWrite_tick (Mem.canWrite_tick (Mem.canWrite_tick hw'))
   op_rule [hop, h0, h1, h2, hI, h3]
+
+/-! ## Zero page indexed by X, and indirect indexed by Y (RAM only) -/
+
+/-- `lda zp,x` -/
+@[nes_rule] theorem Rule.ldaZpX (hop : busByte ram k pc = 0xb5) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (ram[((busByte ram k (pc + 1)) + x).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (ram[((busByte ram k (pc + 1)) + x).toNat]!)) (ram) (ram[((busByte ram k (pc + 1)) + x).toNat]!)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, mod256_idx]
+
+/-- `ldy zp,x` -/
+@[nes_rule] theorem Rule.ldyZpX (hop : busByte ram k pc = 0xb4) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a) (x) (ram[((busByte ram k (pc + 1)) + x).toNat]!) (sp) (pc + 1 + 1) (Cpu.znClear ps (ram[((busByte ram k (pc + 1)) + x).toNat]!)) (ram) (ram[((busByte ram k (pc + 1)) + x).toNat]!)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, mod256_idx]
+
+/-- `ora zp,x` -/
+@[nes_rule] theorem Rule.oraZpX (hop : busByte ram k pc = 0x15) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a ||| ram[((busByte ram k (pc + 1)) + x).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ||| ram[((busByte ram k (pc + 1)) + x).toNat]!)) (ram) (ram[((busByte ram k (pc + 1)) + x).toNat]!)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, mod256_idx]
+
+/-- `eor zp,x` -/
+@[nes_rule] theorem Rule.eorZpX (hop : busByte ram k pc = 0x55) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a ^^^ ram[((busByte ram k (pc + 1)) + x).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ^^^ ram[((busByte ram k (pc + 1)) + x).toNat]!)) (ram) (ram[((busByte ram k (pc + 1)) + x).toNat]!)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, mod256_idx]
+
+/-- `cmp zp,x` -/
+@[nes_rule] theorem Rule.cmpZpX (hop : busByte ram k pc = 0xd5) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a) (x) (y) (sp) (pc + 1 + 1) (Cpu.cmpFlags ps a (ram[((busByte ram k (pc + 1)) + x).toNat]!)) (ram) (ram[((busByte ram k (pc + 1)) + x).toNat]!)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, mod256_idx]
+
+/-- `adc zp,x` -/
+@[nes_rule] theorem Rule.adcZpX (hop : busByte ram k pc = 0x75) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a (ram[((busByte ram k (pc + 1)) + x).toNat]!)) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a (ram[((busByte ram k (pc + 1)) + x).toNat]!)) (ram) (ram[((busByte ram k (pc + 1)) + x).toNat]!)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, mod256_idx]
+
+/-- `sbc zp,x` -/
+@[nes_rule] theorem Rule.sbcZpX (hop : busByte ram k pc = 0xf5) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a ((ram[((busByte ram k (pc + 1)) + x).toNat]!) ^^^ 0xFF)) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a ((ram[((busByte ram k (pc + 1)) + x).toNat]!) ^^^ 0xFF)) (ram) (ram[((busByte ram k (pc + 1)) + x).toNat]!)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, mod256_idx]
+
+/-- `and zp,x` -/
+@[nes_rule] theorem Rule.andZpX (hop : busByte ram k pc = 0x35) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a &&& ram[((busByte ram k (pc + 1)) + x).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a &&& ram[((busByte ram k (pc + 1)) + x).toNat]!)) (ram) (ram[((busByte ram k (pc + 1)) + x).toNat]!)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, mod256_idx]
+
+/-- `sta zp,x` -/
+@[nes_rule] theorem Rule.staZpX (hop : busByte ram k pc = 0x95) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a) (x) (y) (sp) (pc + 1 + 1) (ps) (ram.set! ((busByte ram k (pc + 1)) + x).toNat a) (a)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .W])) := by
+  op_rule [hop, h0, h1, hI, zp_lt, zp_idx, mod256_idx]
+
+/-- `sty zp,x` -/
+@[nes_rule] theorem Rule.styZpX (hop : busByte ram k pc = 0x94) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a) (x) (y) (sp) (pc + 1 + 1) (ps) (ram.set! ((busByte ram k (pc + 1)) + x).toNat y) (y)
+        (port.tick.tick.tick.tick) (hw.run [.R, .R, .R, .W])) := by
+  op_rule [hop, h0, h1, hI, zp_lt, zp_idx, mod256_idx]
+
+/-- `lda (zp),y` from RAM, no page crossed` -/
+@[nes_rule] theorem Rule.ldaIndY (hop : busByte ram k pc = 0xb1) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc]
+
+/-- `lda (zp),y` from RAM, a page crossed` -/
+@[nes_rule] theorem Rule.ldaIndYCross (hop : busByte ram k pc = 0xb1) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ¬ ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hd : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) - 256 < 0x2000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc, hd]
+
+/-- `ora (zp),y` from RAM, no page crossed` -/
+@[nes_rule] theorem Rule.oraIndY (hop : busByte ram k pc = 0x11) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a ||| ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ||| ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc]
+
+/-- `ora (zp),y` from RAM, a page crossed` -/
+@[nes_rule] theorem Rule.oraIndYCross (hop : busByte ram k pc = 0x11) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ¬ ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hd : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) - 256 < 0x2000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a ||| ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ||| ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc, hd]
+
+/-- `eor (zp),y` from RAM, no page crossed` -/
+@[nes_rule] theorem Rule.eorIndY (hop : busByte ram k pc = 0x51) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a ^^^ ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ^^^ ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc]
+
+/-- `eor (zp),y` from RAM, a page crossed` -/
+@[nes_rule] theorem Rule.eorIndYCross (hop : busByte ram k pc = 0x51) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ¬ ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hd : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) - 256 < 0x2000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a ^^^ ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a ^^^ ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc, hd]
+
+/-- `cmp (zp),y` from RAM, no page crossed` -/
+@[nes_rule] theorem Rule.cmpIndY (hop : busByte ram k pc = 0xd1) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a) (x) (y) (sp) (pc + 1 + 1) (Cpu.cmpFlags ps a (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc]
+
+/-- `cmp (zp),y` from RAM, a page crossed` -/
+@[nes_rule] theorem Rule.cmpIndYCross (hop : busByte ram k pc = 0xd1) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ¬ ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hd : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) - 256 < 0x2000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a) (x) (y) (sp) (pc + 1 + 1) (Cpu.cmpFlags ps a (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc, hd]
+
+/-- `adc (zp),y` from RAM, no page crossed` -/
+@[nes_rule] theorem Rule.adcIndY (hop : busByte ram k pc = 0x71) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc]
+
+/-- `adc (zp),y` from RAM, a page crossed` -/
+@[nes_rule] theorem Rule.adcIndYCross (hop : busByte ram k pc = 0x71) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ¬ ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hd : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) - 256 < 0x2000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc, hd]
+
+/-- `sbc (zp),y` from RAM, no page crossed` -/
+@[nes_rule] theorem Rule.sbcIndY (hop : busByte ram k pc = 0xf1) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a ((ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) ^^^ 0xFF)) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a ((ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) ^^^ 0xFF)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc]
+
+/-- `sbc (zp),y` from RAM, a page crossed` -/
+@[nes_rule] theorem Rule.sbcIndYCross (hop : busByte ram k pc = 0xf1) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ¬ ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hd : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) - 256 < 0x2000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (Cpu.adcA ps a ((ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) ^^^ 0xFF)) (x) (y) (sp) (pc + 1 + 1) (Cpu.adcPS ps a ((ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) ^^^ 0xFF)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc, hd]
+
+/-- `and (zp),y` from RAM, no page crossed` -/
+@[nes_rule] theorem Rule.andIndY (hop : busByte ram k pc = 0x31) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a &&& ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a &&& ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc]
+
+/-- `and (zp),y` from RAM, a page crossed` -/
+@[nes_rule] theorem Rule.andIndYCross (hop : busByte ram k pc = 0x31) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hz : ¬ (busByte ram k (pc + 1)) = 0xFF)
+    (hram : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) < 0x2000)
+    (hnc : ¬ ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0xFF00 : UInt16) = (ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) &&& (0xFF00 : UInt16))
+    (hd : ((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) - 256 < 0x2000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B (a &&& ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!) (x) (y) (sp) (pc + 1 + 1) (Cpu.znClear ps (a &&& ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)) (ram) (ram[(((ram[(busByte ram k (pc + 1)).toNat]!.toUInt16 ||| ram[(busByte ram k (pc + 1)).toNat + 1]!.toUInt16 <<< 8) + y.toUInt16) &&& (0x07FF : UInt16)).toNat]!)
+        (port.tick.tick.tick.tick.tick.tick) (hw.run [.R, .R, .R, .R, .R, .R])) := by
+  op_rule [hop, h0, h1, hI, Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc, hd]
 
 /-- ROM does not depend on RAM. -/
 theorem busByte_rom (ram ram' : ByteArray) (addr : UInt16) (h : addr ≥ 0x8000) :

@@ -156,9 +156,45 @@ def gen_store():
                           port=P4 + ".tick", ticks=".R, .R, .R, .R, .W"),
                      facts=", hram, hnc")
 
+# ---------------------------------------------------------------- zp,x and (zp),y
+ZPX_READ = dict(lda=0xB5, ldy=0xB4, ora=0x15, eor=0x55, cmp=0xD5, adc=0x75, sbc=0xF5)
+ZPX_READ["and"] = 0x35
+ZPX_STORE = dict(sta=("a", 0x95), sty=("y", 0x94))
+INDY_READ = dict(lda=0xB1, ora=0x11, eor=0x51, cmp=0xD1, adc=0x71, sbc=0xF1)
+INDY_READ["and"] = 0x31
+P4 = P3 + ".tick"
+
+def gen_indexed_zp():
+    emit("/-! ## Zero page indexed by X, and indirect indexed by Y (RAM only) -/\n")
+    for opn, op in ZPX_READ.items():
+        V = f"ram[({B1} + x).toNat]!"
+        e = {k_: v.replace("V", V) for k_, v in READ[opn].items()}
+        rule(f"{opn}ZpX", f"{opn} zp,x", op, 2, "",
+             some(pc="pc + 1 + 1", bus=V, port=P4, ticks=".R, .R, .R, .R", **e),
+             facts=", Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, mod256_idx")
+    for opn, (reg, op) in ZPX_STORE.items():
+        rule(f"{opn}ZpX", f"{opn} zp,x", op, 2, "",
+             some(pc="pc + 1 + 1", ram=f"ram.set! ({B1} + x).toNat {reg}", bus=reg, port=P4, ticks=".R, .R, .R, .W"),
+             facts=", zp_lt, zp_idx, mod256_idx")
+    PTR = f"(ram[{B1}.toNat]!.toUInt16 ||| ram[{B1}.toNat + 1]!.toUInt16 <<< 8)"
+    A = f"({PTR} + y.toUInt16)"
+    V = f"ram[({A} &&& (0x07FF : UInt16)).toNat]!"
+    base = (f"\n    (hz : ¬ {B1} = 0xFF)\n    (hram : {A} < 0x2000)")
+    for opn, op in INDY_READ.items():
+        e = {k_: v.replace("V", V) for k_, v in READ[opn].items()}
+        rule(f"{opn}IndY", f"{opn} (zp),y` from RAM, no page crossed", op, 2,
+             base + f"\n    (hnc : {A} &&& (0xFF00 : UInt16) = {PTR} &&& (0xFF00 : UInt16))",
+             some(pc="pc + 1 + 1", bus=V, port=P4 + ".tick", ticks=".R, .R, .R, .R, .R", **e),
+             facts=", Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc")
+        rule(f"{opn}IndYCross", f"{opn} (zp),y` from RAM, a page crossed", op, 2,
+             base + f"\n    (hnc : ¬ {A} &&& (0xFF00 : UInt16) = {PTR} &&& (0xFF00 : UInt16))"
+                  + f"\n    (hd : {A} - 256 < 0x2000)",
+             some(pc="pc + 1 + 1", bus=V, port=P4 + ".tick.tick", ticks=".R, .R, .R, .R, .R, .R", **e),
+             facts=", Cpu.cmpFlags, Cpu.adcA, Cpu.adcPS, zp_lt, zp_idx, zp1_lt, zp1_idx, hz, hram, hnc, hd")
+
 HEADER = open("scripts/rules_header.lean").read()
 def main():
-    gen_implied(); gen_read(); gen_store()
+    gen_implied(); gen_read(); gen_store(); gen_indexed_zp()
     extra = open("scripts/rules_extra.lean").read()
     open("NES/Rules.lean", "w").write(HEADER + "\n" + "\n".join(OUT) + "\n" + extra + "\nend NES\n")
 main()

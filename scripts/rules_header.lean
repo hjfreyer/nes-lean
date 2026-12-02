@@ -128,6 +128,17 @@ theorem zp_idx (v : UInt8) : v.toNat &&& 2047 = v.toNat := by
   have h : v.toNat &&& 2047 = v.toNat % 2048 := Nat.and_two_pow_sub_one_eq_mod v.toNat 11
   have := v.toNat_lt; omega
 
+theorem mod256_idx (n : Nat) : n % 256 &&& 2047 = n % 256 := by
+  have h : n % 256 < 2 ^ 11 := by omega
+  exact Nat.and_two_pow_sub_one_of_lt_two_pow h
+
+theorem zp1_lt (v : UInt8) : v.toUInt16 + 1 < 0x2000 := by
+  rw [UInt16.lt_iff_toNat_lt]; simp; have := v.toNat_lt; omega
+
+theorem zp1_idx (v : UInt8) : (v.toNat + 1) % 65536 &&& 2047 = v.toNat + 1 := by
+  have h : (v.toNat + 1) % 65536 &&& 2047 = (v.toNat + 1) % 65536 % 2048 := Nat.and_two_pow_sub_one_eq_mod _ 11
+  have := v.toNat_lt; omega
+
 /-- The status byte after a compare of `reg` with `value`: C, Z and N from the
 comparison, the rest kept. -/
 def Cpu.cmpFlags (ps reg value : UInt8) : UInt8 :=
