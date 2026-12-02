@@ -41,6 +41,7 @@ The rest of `NES/` is for proofs about programs, and is not part of the model:
 | --- | --- |
 | `Bare.lean`, `Step.lean`, `Refine.lean`, `Exact.lean`, `Trail.lean` | The bare machine: what code sees if it only uses RAM, ROM and the controller ports. Rules for stepping it symbolically, and the proof that the console does what the bare machine does, hardware included. |
 | `Bus.lean` | The bus-cycle, DMA and instruction code again, as a syntax tree, proved equal to the original. It exists so that a statement about every bus cycle takes one induction. |
+| `Rules.lean`, `RuleAttr.lean` | One rule per opcode: what an instruction does to a bare machine, proved once for any state. `step_rules` runs an instruction by rewriting with the rule that fits, without unfolding the CPU model. Written by `scripts/gen_rules.py`. |
 | `Blind.lean`, `BlindFrame.lean`, `BlindBare.lean` | Two runs that differ only in what player 1 holds: a checker that runs one of them and refuses when an instruction is about to look at a difference, its soundness for whole frames, and the bridge that lets a stretch of code proved on the bare machine stand in where the checker refuses. |
 | `Partial.lean` | An earlier approach (a console with unknown bits). Its soundness theorem is not proved and nothing depends on it any more. |
 

@@ -11,3 +11,4 @@ import NES.Blind
 import NES.Trail
 import NES.BlindFrame
 import NES.BlindBare
+import NES.Rules
