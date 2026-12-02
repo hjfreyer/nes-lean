@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write NES/DepTable.lean: one theorem per (operation, addressing mode) pair that occurs
+"""Write NES/Proof/DepTable.lean: one theorem per (operation, addressing mode) pair that occurs
 in the opcode table and that the analyser's dependency table covers, and the theorem that
 puts them together for every opcode byte."""
 import re, sys, pathlib
@@ -26,7 +26,7 @@ for o, md in zip(ops, modes):
     if o in covered and (o, md) not in pairs:
         pairs.append((o, md))
 
-out = ['import NES.DepSound', '',
+out = ['import NES.Proof.DepSound', '',
        '/-! # The dependency table, opcode by opcode', '',
        'Written by `scripts/gen_dep.py`. -/', '',
        '-- One proof at a time: checked side by side, the proofs need more threads than a small\n'

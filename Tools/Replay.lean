@@ -1,5 +1,5 @@
-import NES.Hunt
-import NES.AbsSearch
+import NES.Proof.Hunt
+import NES.Proof.AbsSearch
 import NES
 
 /-!
@@ -154,7 +154,7 @@ def parseStretch (w : String) : Stretch :=
       lo := lo.toInt!, hi := hi.toInt! }
   | _ => panic! "stretch: pc:n:addr+addr:lo:hi"
 
-/-- From frame `start`, for `count` frames, run the checker of `NES.Blind` on every
+/-- From frame `start`, for `count` frames, run the checker of `NES.Proof.Blind` on every
 instruction outside the given stretches, and say where it first refuses. -/
 def blindFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) (ws : List Stretch) : IO UInt32 := do
   let pw : PowerOn := {}
@@ -238,7 +238,7 @@ def NES.Abs.describe (A : Abs) : String :=
   let unk := (List.range 2048).filter fun i => A.tag[i]! != 0
   s!"pc {hex A.pc.toNat} sp {hex A.sp.toNat} a {hex A.a.v.toNat}{if A.a.s.isSome then "?" else ""} x {hex A.x.v.toNat}{if A.x.s.isSome then "?" else ""} y {hex A.y.v.toNat}{if A.y.s.isSome then "?" else ""} ps {hex A.ps.toNat} psU {hex A.psU.toNat} nmiOn {A.nmiOn} armed {A.armed} hot {A.hot} age {A.age} nmis {A.nmisMin} unknown {unk.map hex}"
 
-/-- Try the analyser of `NES.Abs` from frame `start` for `count` handler runs. -/
+/-- Try the analyser of `NES.Proof.Abs` from frame `start` for `count` handler runs. -/
 def softFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) : IO UInt32 := do
   let pw : PowerOn := {}
   let mut s := Console.powerOn cart pw {} (inputs.headD {})
