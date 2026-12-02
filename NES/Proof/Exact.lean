@@ -65,11 +65,11 @@ theorem memReadHw_rom_state (addr : UInt16) (o : UInt8) (h : Hw) (ha : addr ≥ 
 theorem memRead_hw_plain (addr : UInt16) (s : Console) (ha : addr < 0x2000 ∨ addr ≥ 0x8000) :
     (memRead addr s).2.hw = s.hw ∧ (memRead addr s).2.regs = s.regs := by
   by_cases h1 : addr < 0x2000
-  · simp only [memRead, h1, if_true, CM.bind_apply, CM.get_apply, latchBus_hw, CM.pure_apply, and_self]
+  · simp only [memRead, h1, ite_true, CM.bind_apply, CM.get_apply, latchBus_hw, CM.pure_apply, and_self]
   · have h8 : addr ≥ 0x8000 := by cases ha <;> simp_all
     have h4 : (addr == 0x4016 || addr == 0x4017) = false := by revert h8; bv_decide
     have h6 : (addr != 0x4015) = true := by simp only [bne_iff_ne, ne_eq]; revert h8; bv_decide
-    simp [memRead, h1, h4, h6, CM.bind_apply, CM.map_apply, getOpenBus_apply, latchBus_hw, CM.pure_apply, liftHw_hw,
+    simp [memRead, h1, h4, h6, CM.bind_apply, CM.map_apply, getOpenBus_apply, latchBus_hw, liftHw_hw,
       memReadHw_rom_state _ _ _ h8]
 
 /-- A read of RAM or ROM that nothing disturbs moves the hardware by `Hw.rd`. -/

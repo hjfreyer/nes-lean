@@ -289,7 +289,7 @@ theorem Array.get!_set!_self {α} [Inhabited α] (a : Array α) (i : Nat) (v : �
 
 theorem Array.get!_set!_ne {α} [Inhabited α] (a : Array α) (i j : Nat) (v : α) (h : i ≠ j) :
     (a.set! i v)[j]! = a[j]! := by
-  simp [Array.set!_eq_setIfInBounds, Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds, h]
+  simp [Array.set!_eq_setIfInBounds, Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, h]
 
 /-- What `A` says of byte `i` is true in `s`. -/
 def Abs.cellOk (A : Abs) (r s : Soft) (i : Nat) : Prop :=
@@ -386,7 +386,7 @@ theorem Mid.poke {s : Soft} {l : Log} {r : Regs} {t : Soft} (h : Mid s l r t) (a
       rw [ByteArray.getElem!_set! _ _ _ _ (by rw [h.size]; exact ramIdx_lt addr)]
       by_cases hi' : (addr &&& 0x07FF).toNat = i
       · simp [Log.find, ha, hi']
-      · rw [if_neg hi', h.ram i hi]
+      · rw [ite_eq_right hi', h.ram i hi]
         simp only [Log.find, ha, decide_true, Bool.true_and, beq_iff_eq, hi', ↓reduceIte]
     · show (t.ram.set! _ v).size = 2048
       rw [ByteArray.size_set!]; exact h.size
@@ -410,7 +410,7 @@ theorem Mid.poke {s : Soft} {l : Log} {r : Regs} {t : Soft} (h : Mid s l r t) (a
       · have hn : (addr == 0x4015) = false := by bv_decide
         show t.dmc = _
         rw [h.dmc]; simp [Log.dmc, hn]
-    · simp only [hc, ↓reduceIte]
+    · simp only [hc]
       refine ⟨h.regs, ?_, h.size, ?_, ?_, h.hot, h.age, h.nmis, h.pend, h.irq, h.armed, ?_⟩
       · intro i hi
         simp only [Log.find, ha, decide_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
@@ -551,7 +551,7 @@ theorem Abs.walk_mono {α} (rom : ByteArray) (A : Abs) (nmi : Option Bool) (budg
 
 theorem Soft.poke_mark (s : Soft) : s.poke Log.readMark.1 Log.readMark.2 = s.touch := by
   unfold Soft.poke Log.readMark
-  rw [if_neg (by decide), if_neg (by decide)]
+  rw [ite_eq_right (by decide), ite_eq_right (by decide)]
   simp [Soft.touch]
 
 theorem Mid.touch {s : Soft} {l : Log} {r : Regs} {t : Soft} (h : Mid s l r t) (addr : UInt16) :
@@ -877,49 +877,49 @@ theorem Abs.after_sound {A : Abs} {d : Dep} {G : List Out} {B : Abs} (h : A.afte
         show (if (d.ra || d.wa) = true then AV.ofSet h0.regs.a (BSet.ofList ((h0 :: rest).map (·.regs.a))) else A.a).has
           s1.regs.a = true
         by_cases hd : (d.ra || d.wa) = true
-        · rw [if_pos hd, AV.has_ofSet, BSet.mem_ofList]
+        · rw [ite_eq_left hd, AV.has_ofSet, BSet.mem_ofList]
           refine List.mem_map.mpr ⟨o, hoG, ?_⟩
           by_cases hwa : d.wa = true
-          · rw [if_pos hwa] at hpa; exact hpa
-          · rw [if_neg hwa] at hpa
+          · rw [ite_eq_left hwa] at hpa; exact hpa
+          · rw [ite_eq_right hwa] at hpa
             have hra : d.ra = true := by simpa [hwa] using hd
             show o.regs.a = s1.regs.a
             rw [hpa.2, hpa.1, hga hra]
-        · rw [if_neg hd]
+        · rw [ite_eq_right hd]
           have hwa : ¬d.wa = true := fun hh => hd (by simp [hh])
-          rw [if_neg hwa] at hpa
+          rw [ite_eq_right hwa] at hpa
           rw [hpa.1]; exact ha
       · rw [e2]
         show (if (d.rx || d.wx) = true then AV.ofSet h0.regs.x (BSet.ofList ((h0 :: rest).map (·.regs.x))) else A.x).has
           s1.regs.x = true
         by_cases hd : (d.rx || d.wx) = true
-        · rw [if_pos hd, AV.has_ofSet, BSet.mem_ofList]
+        · rw [ite_eq_left hd, AV.has_ofSet, BSet.mem_ofList]
           refine List.mem_map.mpr ⟨o, hoG, ?_⟩
           by_cases hwa : d.wx = true
-          · rw [if_pos hwa] at hpx; exact hpx
-          · rw [if_neg hwa] at hpx
+          · rw [ite_eq_left hwa] at hpx; exact hpx
+          · rw [ite_eq_right hwa] at hpx
             have hra : d.rx = true := by simpa [hwa] using hd
             show o.regs.x = s1.regs.x
             rw [hpx.2, hpx.1, hgx hra]
-        · rw [if_neg hd]
+        · rw [ite_eq_right hd]
           have hwa : ¬d.wx = true := fun hh => hd (by simp [hh])
-          rw [if_neg hwa] at hpx
+          rw [ite_eq_right hwa] at hpx
           rw [hpx.1]; exact hx
       · rw [e3]
         show (if (d.ry || d.wy) = true then AV.ofSet h0.regs.y (BSet.ofList ((h0 :: rest).map (·.regs.y))) else A.y).has
           s1.regs.y = true
         by_cases hd : (d.ry || d.wy) = true
-        · rw [if_pos hd, AV.has_ofSet, BSet.mem_ofList]
+        · rw [ite_eq_left hd, AV.has_ofSet, BSet.mem_ofList]
           refine List.mem_map.mpr ⟨o, hoG, ?_⟩
           by_cases hwa : d.wy = true
-          · rw [if_pos hwa] at hpy; exact hpy
-          · rw [if_neg hwa] at hpy
+          · rw [ite_eq_left hwa] at hpy; exact hpy
+          · rw [ite_eq_right hwa] at hpy
             have hra : d.ry = true := by simpa [hwa] using hd
             show o.regs.y = s1.regs.y
             rw [hpy.2, hpy.1, hgy hra]
-        · rw [if_neg hd]
+        · rw [ite_eq_right hd]
           have hwa : ¬d.wy = true := fun hh => hd (by simp [hh])
-          rw [if_neg hwa] at hpy
+          rw [ite_eq_right hwa] at hpy
           rw [hpy.1]; exact hy
       · rw [e6, e7]
         have hdiff := (foldl_or_ge (fun g : Out => (g.regs.ps ^^^ h0.regs.ps) &&& (d.rps ||| d.wps)) (h0 :: rest) 0).2 o hoG
@@ -967,10 +967,10 @@ theorem Abs.variants_mem (A : Abs) (d : Dep) (pc : UInt16) (r : Regs) (hpc : r.p
     · intro h; simp [h]
     · show (if A.psU &&& d.rps == 0 then A.ps else _) &&& d.rps = r.ps &&& d.rps
       by_cases hm : (A.psU &&& d.rps == 0) = true
-      · rw [if_pos hm]
+      · rw [ite_eq_left hm]
         have hm' : A.psU &&& d.rps = 0 := by simpa using hm
         bv_decide
-      · rw [if_neg hm]
+      · rw [ite_eq_right hm]
         bv_decide
 
 theorem mapM_some_mem {α β} {f : α → Option β} : ∀ {l : List α} {L : List β}, l.mapM f = some L →
@@ -1090,7 +1090,7 @@ theorem Cpu.getOpCode_soft (rom : ByteArray) (nmiP : Bool → Prop) (s : Soft) (
   have h' : (if Soft.isMem s.regs.pc = true then
       (a = s.peek rom s.regs.pc ∧ s' = { s.look s.regs.pc with regs := { s.regs with pc := s.regs.pc + 1 } })
       else ∃ v, (a = v ∧ s' = { s.look s.regs.pc with regs := { s.regs with pc := s.regs.pc + 1 } })) := h
-  rw [if_pos hmem, hlook] at h'
+  rw [ite_eq_left hmem, hlook] at h'
   refine ⟨?_, h'.2⟩
   rw [h'.1]
   simp [Soft.peek, hlt]
@@ -1153,18 +1153,18 @@ theorem Abs.instrSuccs_sound {rom : ByteArray} {A : Abs} {L : List Abs} {rr s s1
           a := by
             show (if d.wa = true then AV.any else A.a).has s1.regs.a = true
             by_cases hw : d.wa = true
-            · rw [if_pos hw]; exact AV.has_any _
-            · rw [if_neg hw] at hpa ⊢; rw [hpa.1]; exact hA.a
+            · rw [ite_eq_left hw]; exact AV.has_any _
+            · rw [ite_eq_right hw] at hpa ⊢; rw [hpa.1]; exact hA.a
           x := by
             show (if d.wx = true then AV.any else A.x).has s1.regs.x = true
             by_cases hw : d.wx = true
-            · rw [if_pos hw]; exact AV.has_any _
-            · rw [if_neg hw] at hpx ⊢; rw [hpx.1]; exact hA.x
+            · rw [ite_eq_left hw]; exact AV.has_any _
+            · rw [ite_eq_right hw] at hpx ⊢; rw [hpx.1]; exact hA.x
           y := by
             show (if d.wy = true then AV.any else A.y).has s1.regs.y = true
             by_cases hw : d.wy = true
-            · rw [if_pos hw]; exact AV.has_any _
-            · rw [if_neg hw] at hpy ⊢; rw [hpy.1]; exact hA.y
+            · rw [ite_eq_left hw]; exact AV.has_any _
+            · rw [ite_eq_right hw] at hpy ⊢; rw [hpy.1]; exact hA.y
           ps := by
             show (s1.regs.ps ^^^ A.ps) &&& ~~~(A.psU ||| d.wps) = 0
             have hpf : (s1.regs.ps ^^^ s.regs.ps) &&& ~~~d.wps = 0 := hpf
@@ -1305,7 +1305,7 @@ theorem Abs.step_sound {rom : ByteArray} {A : Abs} {L : List Abs} {rr s u : Soft
           · simp only [Option.some.injEq] at hL; subst hL; exact ⟨_, hmem, hres⟩
         | nmi hp hs =>
           have hpA := hA.pend hp
-          rw [if_pos hpA] at hL
+          rw [ite_eq_left hpA] at hL
           obtain ⟨nl, hnl, rfl⟩ := Option.map_eq_some_iff.mp hL
           obtain ⟨C, hC, hCh⟩ := Abs.nmi_sound hnl hA hs
           exact ⟨C, List.mem_append_right _ hC, hCh⟩

@@ -36,7 +36,7 @@ theorem Console.frameLoop_skip (frame : UInt32) (fuel : Nat) : ∀ (n : Nat) (s 
     have ih := Console.frameLoop_skip frame fuel n (Cpu.exec s).2 (fun k hk => by
       rw [← Cpu.execs_succ]; exact h (k + 1) (Nat.succ_lt_succ hk))
     rw [Cpu.execs_succ, ← ih, Nat.add_right_comm]
-    simp only [Console.frameLoop, CM.bind_apply, getPpu_lift, h0, beq_self_eq_true, if_true]
+    simp only [Console.frameLoop, CM.bind_apply, getPpu_lift, h0, beq_self_eq_true, ite_true]
 
 variable {ok : UInt8 → Prop} {okRam : Nat → UInt8 → Prop}
 
@@ -92,7 +92,7 @@ theorem chkFrame_sound (W : Stretch ok okRam) (p0 frame : UInt32) :
             rw [Cpu.execB_run] at r1 r2
             obtain ⟨e1, e2⟩ := ih _ _ _ _ _ _ h hb'
             have hf' : s'.hw.ppu.frameCount = frame := by rw [hb.hw]; exact hf
-            simp only [Console.frameLoop, CM.bind_apply, getPpu_lift, hf, hf', beq_self_eq_true, if_true, r1, r2]
+            simp only [Console.frameLoop, CM.bind_apply, getPpu_lift, hf, hf', beq_self_eq_true, ite_true, r1, r2]
             exact ⟨e1, e2⟩
           · cases h
       · rename_i hf

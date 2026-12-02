@@ -207,7 +207,7 @@ def readsFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) 
     IO.println s!"{pc} first at frame {f}"
   return 0
 
-def hex (n : Nat) : String := String.mk (Nat.toDigits 16 n)
+def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
 def NES.Abs.describe (A : Abs) : String :=
   let unk := (List.range 2048).filter fun i => A.tag[i]! != 0

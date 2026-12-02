@@ -231,7 +231,7 @@ theorem memWriteHw_port (k w) (v o : UInt8) :
   all_goals try (simp_all; done)
   obtain ⟨a1, a2, a3, a4, rfl⟩ := ‹_ ∧ _›
   by_cases ho : ((‹Hw›).cpu.cycleCount &&& 1 != 0) = true <;>
-    simp +zetaDelta [ControlManager.view, ho, a1, a3, a4] <;> exact a2
+    simp +zetaDelta [ControlManager.view, ho] <;> exact a2
 
 /-- A write to $4016 takes one cycle; the pads will see it one or two cycles later. -/
 theorem Cpu.memoryWrite_port (k b) (v : UInt8) (hp : b.port.tick.pending = none)

@@ -178,7 +178,7 @@ zero. -/
   simp only [Cpu.znClear, Cpu.zn, PSFlags.zero, PSFlags.negative]
   split
   · simp_all; bv_decide
-  · rename_i h; simp at h; simp only [h, if_false]; split <;> bv_decide
+  · rename_i h; simp at h; simp only [h, ite_false]; split <;> bv_decide
 
 /-! ## Flags after a compare, and the rest of the bit bookkeeping -/
 

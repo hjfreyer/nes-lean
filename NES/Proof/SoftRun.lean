@@ -256,7 +256,7 @@ theorem Prog.run_soft {α} (rom : ByteArray) (p : Prog α) : ∀ (s : Soft) (Q :
     unfold Prog.run
     vcgen [hf]
     all_goals try assumption
-    simp_all +zetaDelta [Soft.On, Con]
+    simp_all +zetaDelta [Con]
   | read addr f ih =>
     intro s Q hQ
     have hr := Cpu.memoryRead_con rom s.nmiOn s.regs s.ram addr
