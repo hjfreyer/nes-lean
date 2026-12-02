@@ -112,7 +112,7 @@ def Abs.blank (A : Abs) : Abs :=
   let tag := ByteArray.mk (Array.replicate 2048 2)
   { A with
     a := .any, x := .any, y := .any, ps := A.ps &&& ~~~0xC3, psU := 0xC3
-    tag := (tag.set! (i + 1) 0).set! (i + 2) 0, sets := #[], age := none, nmisMin := 0 }
+    tag := (tag.set! (i + 1) 0).set! (i + 2) 0, age := none, nmisMin := 0 }
 
 /-- Work out a summary for the routine `A` is entering. `keep`: bytes it must leave alone.
 On failure, the state where it went wrong. -/
@@ -124,7 +124,7 @@ def Abs.summarize (rom : ByteArray) (sums : List Summary) (keep : List Nat) (A :
   let E := A.blank
   let R : Region := {
     rom := rom
-    ok := fun B => keep.all fun c => B.tag[c]! == 2
+    ok := fun B => !B.pend && keep.all fun c => B.tag[c]! == 2
     stop := fun B => B.pc == ret && B.sp == A.sp + 2
     limit := 0
     sums := sums }
@@ -138,6 +138,6 @@ def Abs.summarize (rom : ByteArray) (sums : List Summary) (keep : List Nat) (A :
     | none, [], [] => .error ("never returns", E)
     | none, [], e :: es =>
       let X := es.foldl Abs.join e
-      if R.check S.nodes [X] fuel then .ok (⟨E, X⟩, S.nodes) else .error ("check failed", X)
+      if R.check S.nodes [X] fuel then .ok (⟨E, X, keep⟩, S.nodes) else .error ("check failed", X)
 
 end NES

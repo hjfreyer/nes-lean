@@ -32,8 +32,8 @@ def full : BSet := ⟨0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF
 @[inline] def bit (v : UInt8) : UInt64 := 1 <<< (v &&& 63).toUInt64
 
 def single (v : UInt8) : BSet :=
-  if v < 64 then ⟨bit v, 0, 0, 0⟩ else if v < 128 then ⟨0, bit v, 0, 0⟩
-  else if v < 192 then ⟨0, 0, bit v, 0⟩ else ⟨0, 0, 0, bit v⟩
+  ⟨if v < 64 then bit v else 0, if 64 ≤ v ∧ v < 128 then bit v else 0,
+   if 128 ≤ v ∧ v < 192 then bit v else 0, if 192 ≤ v then bit v else 0⟩
 
 def mem (s : BSet) (v : UInt8) : Bool :=
   (if v < 64 then s.w0 else if v < 128 then s.w1 else if v < 192 then s.w2 else s.w3) &&& bit v != 0
@@ -81,7 +81,7 @@ end AV
 /-! ## Abstract states -/
 
 /-- A set of `Soft` states. A byte of RAM is tagged 0 (it holds `ram[i]`), 1 (anything),
-2 (unknown, but what it held when the analysis began), or `3 + n` (one of `sets[n]`). -/
+2 (unknown, but what it held when the analysis began), or 3 (one of `small[i]`). -/
 structure Abs where
   a : AV := {}
   x : AV := {}
@@ -93,7 +93,7 @@ structure Abs where
   psU : UInt8 := 0
   ram : ByteArray
   tag : ByteArray
-  sets : Array BSet := #[]
+  small : Array BSet
   nmiOn : Bool := false
   armed : Bool := false
   hot : Nat := 0
@@ -199,6 +199,17 @@ def Log.find : Log → Nat → Option UInt8
   | [], _ => none
   | (a, v) :: t, i => if a < 0x2000 && (a &&& 0x07FF).toNat == i then some v else Log.find t i
 
+/-- The bytes of RAM written. -/
+def Log.cells : Log → List Nat
+  | [] => []
+  | (a, _) :: t => if a < 0x2000 then (a &&& 0x07FF).toNat :: Log.cells t else Log.cells t
+
+/-- The values written to the PPU's control register, latest first. -/
+def Log.ctl : Log → List UInt8
+  | [] => []
+  | (a, v) :: t =>
+    if a < 0x2000 then Log.ctl t else if a < 0x4000 && a &&& 7 == 0 then v :: Log.ctl t else Log.ctl t
+
 /-- One run of an instruction: the registers after it, its writes, and the values it
 assumed for bytes of RAM known to hold one of a few. -/
 structure Out where
@@ -231,7 +242,7 @@ def Abs.readVals (rom : ByteArray) (A : Abs) (addr : UInt16) (l : Log) (picks se
         | none => .same i
       else match picks.find? (·.1 == i) with
         | some (_, v) => .one v
-        | none => .pick i (A.sets[t.toNat - 3]!).toList
+        | none => .pick i (A.small[i]!).toList
   else if addr ≥ 0x8000 then .one rom[(addr.toNat - 0x8000) % rom.size]!
   else .many BSet.bytes
 
@@ -261,58 +272,29 @@ def Abs.walk {α} (rom : ByteArray) (A : Abs) (nmi : Option Bool) (budget : Nat)
     | none => none
   | .quirk _ f, r, l, p, sn, st => walk rom A nmi budget (f ()) r l p sn st
 
-/-- `base` with every choice of the bits of `m`. -/
-def bitChoices (m base : UInt8) : List UInt8 :=
-  (List.range 8).foldl (fun acc i =>
-    let b : UInt8 := (1 : UInt8) <<< (Nat.toUInt8 i)
-    if m &&& b != 0 then acc ++ acc.map (· ||| b) else acc) [base &&& ~~~m]
-
 /-- The registers to start from: every value of the unknown ones the instruction looks at. -/
 def Abs.variants (A : Abs) (d : Dep) (pc : UInt16) : List Regs :=
   let as := if d.ra then A.a.vals else [A.a.v]
   let xs := if d.rx then A.x.vals else [A.x.v]
   let ys := if d.ry then A.y.vals else [A.y.v]
-  let pss := bitChoices (A.psU &&& d.rps) A.ps
+  let m := A.psU &&& d.rps
+  let pss := if m == 0 then [A.ps] else BSet.bytes.filter fun p => (p ^^^ A.ps) &&& ~~~m == 0
   as.flatMap fun a => xs.flatMap fun x => ys.flatMap fun y => pss.map fun ps =>
     { a, x, y, sp := A.sp, pc, ps }
-
-/-- Writes that matter: RAM, by index, and the PPU's registers, by number. -/
-def Log.norm (l : Log) : List (UInt16 × UInt8) :=
-  (l.filter fun e => e.1 < 0x4000).reverse.map fun e =>
-    if e.1 < 0x2000 then (e.1 &&& 0x07FF, e.2) else (0x2000 ||| (e.1 &&& 7), e.2)
 
 def Abs.setKnown (A : Abs) (i : Nat) (v : UInt8) : Abs :=
   { A with ram := A.ram.set! i v, tag := A.tag.set! i 0 }
 
-/-- Byte `i` holds one of `s`. -/
+/-- Byte `i` holds one of `s`; `v` is one of them. -/
 def Abs.setCell (A : Abs) (i : Nat) (v : UInt8) (s : BSet) : Abs :=
   if s == .single v then A.setKnown i v
   else if s.toList.length > 4 then { A with tag := A.tag.set! i 1 }
-  else match A.sets.findIdx? (· == s) with
-    | some n => { A with ram := A.ram.set! i v, tag := A.tag.set! i (n + 3).toUInt8 }
-    | none =>
-      if A.sets.size ≥ 250 then { A with tag := A.tag.set! i 1 }
-      else { A with ram := A.ram.set! i v, tag := A.tag.set! i (A.sets.size + 3).toUInt8, sets := A.sets.push s }
+  else { A with tag := A.tag.set! i 3, small := A.small.set! i s }
 
 /-- The set a byte of RAM may hold, if it is known to hold one of a few. -/
 def Abs.cell (A : Abs) (i : Nat) : Option BSet :=
   let t := A.tag[i]!
-  if t == 0 then some (.single A.ram[i]!) else if t < 3 then none else some A.sets[t.toNat - 3]!
-
-/-- Apply the writes of a group of runs that wrote to the same places. `ws` is the first
-run's writes, `rest` the others' values, position by position. -/
-def Abs.applyWrites (A : Abs) : List (UInt16 × UInt8) → List (List UInt8) → Option Abs
-  | [], _ => some A
-  | (a, v) :: ws, rest =>
-    let others := rest.map List.headD |>.map (· v)
-    let rest' := rest.map List.tail
-    if a < 0x2000 then
-      (A.setCell a.toNat v (others.foldl BSet.insert (.single v))).applyWrites ws rest'
-    else if a == 0x2000 then
-      if others.all (· == v) then
-        ({ A with nmiOn := v &&& 0x80 != 0, armed := A.armed || v &&& 0x80 != 0 }).applyWrites ws rest'
-      else none
-    else A.applyWrites ws rest'
+  if t == 0 then some (.single A.ram[i]!) else if t < 3 then none else some A.small[i]!
 
 def Abs.tick (pend : Bool) (A : Abs) : Abs :=
   { A with
@@ -320,34 +302,40 @@ def Abs.tick (pend : Bool) (A : Abs) : Abs :=
     hot := if A.nmiOn then 2 else A.hot - 1
     pend := pend }
 
-/-- The state after a group of runs that end at the same place. -/
-def Abs.after (A : Abs) (d : Dep) (o : Out) (G : List Out) : Option Abs := do
-  let ws := o.log.norm
-  let rest := G.map fun g => g.log.norm
-  guard (G.all fun g => g.regs.sp == o.regs.sp && g.regs.pc == o.regs.pc)
-  guard (rest.all fun l => l.map (·.1) == ws.map (·.1))
-  let m := d.rps ||| d.wps
-  let diff := G.foldl (fun acc g => acc ||| ((g.regs.ps ^^^ o.regs.ps) &&& m)) 0
-  let A1 : Abs := { A with
-    a := if d.ra || d.wa then AV.ofSet o.regs.a (G.foldl (fun s g => s.insert g.regs.a) (.single o.regs.a)) else A.a
-    x := if d.rx || d.wx then AV.ofSet o.regs.x (G.foldl (fun s g => s.insert g.regs.x) (.single o.regs.x)) else A.x
-    y := if d.ry || d.wy then AV.ofSet o.regs.y (G.foldl (fun s g => s.insert g.regs.y) (.single o.regs.y)) else A.y
-    sp := o.regs.sp
-    pc := o.regs.pc
-    ps := (A.ps &&& ~~~m) ||| (o.regs.ps &&& m)
-    psU := (A.psU &&& ~~~m) ||| diff }
-  let A2 := o.picks.foldl (fun A p => A.setKnown p.1 p.2) A1
-  A2.applyWrites ws (rest.map fun l => l.map (·.2))
+/-- The state after a group of runs that end at the same place: the first stands for the
+group, and each register and each byte written holds what one of them left there. -/
+def Abs.after (A : Abs) (d : Dep) (G : List Out) : Option Abs :=
+  match G with
+  | [] => none
+  | o :: _ =>
+    let cells := o.log.cells
+    let ctl := o.log.ctl
+    if G.all (fun g => g.regs.sp == o.regs.sp && g.regs.pc == o.regs.pc && g.log.cells == cells && g.log.ctl == ctl) then
+      let m := d.rps ||| d.wps
+      let diff := G.foldl (fun acc g => acc ||| ((g.regs.ps ^^^ o.regs.ps) &&& m)) 0
+      let A1 : Abs := { A with
+        a := if d.ra || d.wa then AV.ofSet o.regs.a (BSet.ofList (G.map (·.regs.a))) else A.a
+        x := if d.rx || d.wx then AV.ofSet o.regs.x (BSet.ofList (G.map (·.regs.x))) else A.x
+        y := if d.ry || d.wy then AV.ofSet o.regs.y (BSet.ofList (G.map (·.regs.y))) else A.y
+        sp := o.regs.sp
+        pc := o.regs.pc
+        ps := (A.ps &&& ~~~m) ||| (o.regs.ps &&& m)
+        psU := (A.psU &&& ~~~m) ||| diff
+        nmiOn := match ctl with | [] => A.nmiOn | v :: _ => v &&& 0x80 != 0
+        armed := A.armed || ctl.any (· &&& 0x80 != 0) }
+      let A2 := o.picks.foldl (fun A p => A.setKnown p.1 p.2) A1
+      some (cells.foldl (fun A i =>
+        A.setCell i ((o.log.find i).getD 0) (BSet.ofList (G.map fun g => (g.log.find i).getD 0))) A2)
+    else none
 
-/-- Sort runs into groups: same program counter, same assumed bytes, same new flags. -/
-def groupOuts (d : Dep) (outs : List Out) : List (Out × List Out) :=
-  outs.foldl (fun gs o =>
-    let rec ins : List (Out × List Out) → List (Out × List Out)
-      | [] => [(o, [o])]
-      | (h, G) :: t =>
-        if h.regs.pc == o.regs.pc && (h.regs.ps ^^^ o.regs.ps) &&& d.wps == 0 && h.picks == o.picks
-        then (h, o :: G) :: t else (h, G) :: ins t
-    ins gs) []
+/-- What decides which group a run is in: where it ends, the flags it wrote, and the
+bytes it assumed. -/
+def Out.key (d : Dep) (o : Out) : UInt16 × UInt8 × List (Nat × UInt8) :=
+  (o.regs.pc, o.regs.ps &&& d.wps, o.picks)
+
+/-- Sort runs into groups. -/
+def groupOuts (d : Dep) (outs : List Out) : List (List Out) :=
+  ((outs.map (Out.key d)).eraseDups).map fun k => outs.filter fun o => Out.key d o == k
 
 /-- All runs of `p` from this state. -/
 def Abs.runs {α} (rom : ByteArray) (A : Abs) (d : Dep) (nmi : Option Bool) (p : Prog α) (pc : UInt16) : Option (List Out) :=
@@ -363,7 +351,7 @@ def Abs.canNmi (A : Abs) : Bool := A.armed || (decide (0 < A.hot) && A.age.isNon
 /-- The states after the interrupt sequence. -/
 def Abs.nmi (rom : ByteArray) (B : Abs) : Option (List Abs) := do
   let outs ← B.runs rom Dep.irq (some true) Cpu.irq B.pc
-  let succs ← (groupOuts Dep.irq outs).mapM fun (o, G) => B.after Dep.irq o G
+  let succs ← (groupOuts Dep.irq outs).mapM fun G => B.after Dep.irq G
   return succs.map fun C => { C with armed := false, age := some 0, nmisMin := C.nmisMin + 1, pend := false }
 
 /-- One instruction: states that cover everything it can lead to. `none`: the analyser
@@ -373,7 +361,7 @@ def Abs.step (rom : ByteArray) (A : Abs) : Option (List Abs) := do
   let op := rom[(A.pc.toNat - 0x8000) % rom.size]!
   let d ← depOf op
   let succs ← match A.runs rom d none (Cpu.body op) (A.pc + 1) with
-    | some outs => (groupOuts d outs).mapM fun (o, G) => A.after d o G
+    | some outs => (groupOuts d outs).mapM fun G => A.after d G
     | none =>
       if d.pure then
         some [{ A with
@@ -403,9 +391,9 @@ def Abs.cellSub (A B : Abs) (i : Nat) : Bool :=
     let ta := A.tag[i]!
     if tb == 2 then ta == 2
     else if tb == 0 then ta == 0 && A.ram[i]! == B.ram[i]!
-    else if ta == 0 then B.sets[tb.toNat - 3]!.mem A.ram[i]!
+    else if ta == 0 then B.small[i]!.mem A.ram[i]!
     else if ta < 3 then false
-    else A.sets[ta.toNat - 3]!.subset B.sets[tb.toNat - 3]!
+    else A.small[i]!.subset B.small[i]!
 
 /-- Every state of `A` is a state of `B`. -/
 def Abs.sub (A B : Abs) : Bool :=
@@ -454,6 +442,8 @@ never touched still tagged 2 ("as it was"). -/
 structure Summary where
   entry : Abs
   exit : Abs
+  /-- bytes the routine leaves alone -/
+  keep : List Nat := []
 
 /-- Does the state enter the routine the way the summary assumes? -/
 def Summary.applies (U : Summary) (A : Abs) : Bool :=
@@ -478,7 +468,7 @@ def Summary.apply (U : Summary) (A : Abs) : Abs :=
     if t == 2 then B
     else if t == 0 then B.setKnown i X.ram[i]!
     else if t == 1 then { B with tag := B.tag.set! i 1 }
-    else B.setCell i X.ram[i]! X.sets[t.toNat - 3]!) 2048 B
+    else { B with tag := B.tag.set! i 3, small := B.small.set! i X.small[i]! }) 2048 B
 
 /-! ## Regions
 

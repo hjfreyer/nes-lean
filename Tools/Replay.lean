@@ -250,7 +250,7 @@ def softFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) :
   let idle := s.regs.pc
   let mut F : Abs := {
     a := ⟨s.regs.a, none⟩, x := ⟨s.regs.x, none⟩, y := ⟨s.regs.y, none⟩, sp := s.regs.sp, pc := s.regs.pc,
-    ps := s.regs.ps, ram := s.ram, tag := ByteArray.mk (Array.replicate 2048 0),
+    ps := s.regs.ps, ram := s.ram, tag := ByteArray.mk (Array.replicate 2048 0), small := Array.replicate 2048 {},
     nmiOn := s.hw.ppu.control.nmiOnVerticalBlank, armed := true, hot := 2, pend := true }
   IO.println s!"start: {F.describe}"
   let routines : List UInt16 := [0x8E5C, 0xF2D0]

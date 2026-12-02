@@ -68,7 +68,7 @@ theorem Quiet.ite {α} {Q : Regs → Prop} {r : Regs} {c : Prop} [Decidable c] {
 /-- What the table promises of a program. -/
 structure Dep.Good (d : Dep) (p : Prog Unit) : Prop where
   sim : ∀ r r', d.agree r r' → Sim (d.post r r') r p r' p
-  quiet : d.pure = true → ∀ r, Quiet (fun r1 => r1.pc = r.pc + (d.len - 1)) r p
+  quiet : d.pure = true → ∀ r, Quiet (fun r1 => r1.pc = r.pc + (d.len - 1) ∧ r1.sp = r.sp) r p
 
 theorem Prog.bind_ite {α β} (c : Prop) [Decidable c] (p q : Prog α) (k : α → Prog β) :
     (if c then p else q).bind k = if c then p.bind k else q.bind k := by
@@ -160,7 +160,7 @@ macro "dep_good_core" : tactic =>
         | exact absurd hp (by decide)
         | (obtain ⟨a, x, y, sp, pc, ps⟩ := r
            quiet_tree
-           all_goals (first | rfl | ((try simp only []); bv_decide)))))
+           all_goals (first | exact ⟨rfl, rfl⟩ | (constructor <;> first | rfl | ((try simp only []); bv_decide))))))
 
 
 /-- Prove a line of the dependency table. -/
