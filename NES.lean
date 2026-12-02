@@ -14,3 +14,5 @@ import NES.BlindBare
 import NES.Rules
 import NES.Soft
 import NES.Hunt
+import NES.Core
+import NES.SoftRun

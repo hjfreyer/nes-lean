@@ -29,7 +29,8 @@ an NMI when NMIs have been off for more than two instructions with no such write
 
 An IRQ may arrive whenever the I flag is clear before or after the instruction.
 
-Not yet proved: that the console's runs are runs of this machine. -/
+`NES/SoftRun.lean` proves that a program run on the console is a program run of this
+machine. Not yet proved: that the console's NMIs arrive only where this machine allows. -/
 
 namespace NES
 
