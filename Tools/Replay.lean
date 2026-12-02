@@ -362,12 +362,12 @@ def huntFrom (cart : Cartridge) (inputs : List Input) (skip start count : Nat) :
   let s0 : Soft := { regs := s.regs, ram := s.ram, nmiOn := s.hw.ppu.control.nmiOnVerticalBlank, armed := true,
                      hot := 2, pend := true }
   let H : Hunt := {
-    rom := cart.prgRom, limit := count, want := [(0x75F, 0), (0x75C, 0)], idle := s.regs.pc, clock := 0x09
+    limit := count, want := [(0x75F, 0), (0x75C, 0)], idle := s.regs.pc, clock := 0x09
     routines := [0x8E5C, 0xF2D0], forget := [0x7A7, 0x7A8, 0x7A9, 0x7AA, 0x7AB, 0x7AC, 0x7AD, 0x777] }
   let t0 ← IO.monoMsNow
-  let cands := H.cands (Abs.ofSoft s0)
+  let cands := H.cands cart.prgRom (Abs.ofSoft s0)
   IO.println s!"summaries: {cands.map fun (p : Summary × List Abs) => (hex p.1.entry.pc.toNat, p.2.length)}"
-  let ok := H.check (Abs.ofSoft s0)
+  let ok := H.check cart.prgRom (Abs.ofSoft s0)
   let t1 ← IO.monoMsNow
   IO.println s!"check {ok} in {t1 - t0} ms"
   return if ok then 0 else 1

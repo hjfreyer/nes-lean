@@ -67,7 +67,6 @@ theorem Abs.ofSoft_holds (s rr : Soft) (h1 : s.ram.size = 2048) (h2 : s.irqOk = 
 
 /-- What to show about a game in its frame loop. -/
 structure Hunt where
-  rom : ByteArray
   /-- how many NMIs to follow -/
   limit : Nat
   /-- bytes of RAM and the values they must keep -/
@@ -97,25 +96,25 @@ def keep (H : Hunt) : List Nat := H.want.map (·.1)
 def policy (H : Hunt) : Policy := { Policy.careful with relax := Abs.forget H.forget }
 
 /-- Summaries of the routines, as the search finds them. Nothing is assumed of them. -/
-def cands (H : Hunt) (F : Abs) : List (Summary × List Abs) :=
+def cands (rom : ByteArray) (H : Hunt) (F : Abs) : List (Summary × List Abs) :=
   Region.findSums H.policy H.routines H.keep H.fuel
-    { rom := H.rom, ok := H.ok, stop := H.stopOf F, limit := H.limit } F 16 []
+    { rom := rom, ok := H.ok, stop := H.stopOf F, limit := H.limit } F 16 []
 
 /-- Search, then check everything the search found. -/
-def check (H : Hunt) (F : Abs) : Bool :=
-  let cands := H.cands F
-  (cands.all fun p => p.1.keep == H.keep && p.1.check H.rom p.2 H.fuel) &&
-  Region.chain H.rom H.ok H.limit (cands.map (·.1)) H.stopOf (Region.find H.policy H.routines H.fuel) H.fuel
+def check (rom : ByteArray) (H : Hunt) (F : Abs) : Bool :=
+  let cands := H.cands rom F
+  (cands.all fun p => p.1.keep == H.keep && p.1.check rom p.2 H.fuel) &&
+  Region.chain rom H.ok H.limit (cands.map (·.1)) H.stopOf (Region.find H.policy H.routines H.fuel) H.fuel
     (H.limit + 2) F
 
 /-- If the check passes from the state that stands for `s0`, then in every state the
 machine reaches from `s0` within the limit on NMIs, the wanted bytes hold their values. -/
-theorem sound (H : Hunt) {s0 : Soft} (hs : s0.ram.size = 2048) (hi : s0.irqOk = false)
-    (h : H.check (Abs.ofSoft s0) = true) :
-    ∀ t, Soft.Reach H.rom s0 t → t.nmis ≤ H.limit → ∀ p ∈ H.want, p.1 < 2048 → t.ram[p.1]! = p.2 := by
+theorem sound (rom : ByteArray) (H : Hunt) {s0 : Soft} (hs : s0.ram.size = 2048) (hi : s0.irqOk = false)
+    (h : H.check rom (Abs.ofSoft s0) = true) :
+    ∀ t, Soft.Reach rom s0 t → t.nmis ≤ H.limit → ∀ p ∈ H.want, p.1 < 2048 → t.ram[p.1]! = p.2 := by
   simp only [check, Bool.and_eq_true] at h
   obtain ⟨hc, hchain⟩ := h
-  have hmem : ∀ U ∈ (H.cands (Abs.ofSoft s0)).map (·.1), U.keep = H.keep ∧ U.Valid H.rom := by
+  have hmem : ∀ U ∈ (H.cands rom (Abs.ofSoft s0)).map (·.1), U.keep = H.keep ∧ U.Valid rom := by
     intro U hU
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hU
     have := List.all_eq_true.mp hc p hp
