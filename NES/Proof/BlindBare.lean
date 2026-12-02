@@ -146,7 +146,7 @@ theorem Prog.run_polled {α} (p : Prog α) : ∀ s : Console, s.Polled → (p.ru
       have hb : ∀ {α β} (a : M α) (f : α → M β) (h : Hw), (a >>= f) h = f (a h).1 (a h).2 := fun _ _ _ => rfl
       cases e : s.hw.cpu.needNmi
       · simp only [Cpu.pollNmi, hb, getCpu_apply, e]; rfl
-      · simp only [Cpu.pollNmi, hb, getCpu_apply, e, modCpu_apply]; rfl
+      · simp only [Cpu.pollNmi, hb, getCpu_apply, e]; rfl
     rw [this]; exact h
   | quirk q k ih =>
     intro s h

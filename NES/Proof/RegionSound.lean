@@ -56,7 +56,7 @@ theorem Summary.applyCell_spec (X B : Abs) (n : Nat) (hB : B.wf) (hn : n < 2048)
     (∀ rr c u : Soft, X.cellOk c u n → B.cellOk rr c n → (Summary.applyCell X B n).cellOk rr u n) := by
   unfold Summary.applyCell
   by_cases h2 : (X.tag[n]! == 2) = true
-  · rw [if_pos h2]
+  · rw [ite_eq_left h2]
     refine ⟨hB, .refl B, fun j _ => ⟨rfl, rfl, rfl⟩, ?_⟩
     intro rr c u hX hBc
     have h2' : X.tag[n]! = 2 := by simpa using h2
@@ -65,9 +65,9 @@ theorem Summary.applyCell_spec (X B : Abs) (n : Nat) (hB : B.wf) (hn : n < 2048)
       rw [h2'] at hX
       simpa using hX
     exact (Abs.cellOk_congr B rr this).mpr hBc
-  · rw [if_neg h2]
+  · rw [ite_eq_right h2]
     by_cases h0 : (X.tag[n]! == 0) = true
-    · rw [if_pos h0]
+    · rw [ite_eq_left h0]
       refine ⟨Abs.setKnown_wf hB _ _, Abs.setKnown_sameBut _ _ _, fun j hj => ⟨?_, ?_, rfl⟩, ?_⟩
       · exact ByteArray.getElem!_set!_ne B.tag n j 0 (Ne.symm hj)
       · exact ByteArray.getElem!_set!_ne B.ram n j _ (Ne.symm hj)
@@ -77,9 +77,9 @@ theorem Summary.applyCell_spec (X B : Abs) (n : Nat) (hB : B.wf) (hn : n < 2048)
         unfold Abs.cellOk at hX
         rw [h0'] at hX
         simpa using hX
-    · rw [if_neg h0]
+    · rw [ite_eq_right h0]
       by_cases h1 : (X.tag[n]! == 1) = true
-      · rw [if_pos h1]
+      · rw [ite_eq_left h1]
         refine ⟨⟨hB.1, ?_, hB.2.2⟩, .refl B, fun j hj => ⟨?_, rfl, rfl⟩, ?_⟩
         · show (B.tag.set! n 1).size = 2048
           rw [ByteArray.size_set!]; exact hB.2.1
@@ -89,7 +89,7 @@ theorem Summary.applyCell_spec (X B : Abs) (n : Nat) (hB : B.wf) (hn : n < 2048)
           simp only []
           rw [ByteArray.getElem!_set!_self _ _ _ (by rw [hB.2.1]; exact hn)]
           simp
-      · rw [if_neg h1]
+      · rw [ite_eq_right h1]
         refine ⟨⟨hB.1, ?_, ?_⟩, .refl B, fun j hj => ⟨?_, rfl, ?_⟩, ?_⟩
         · show (B.tag.set! n 3).size = 2048
           rw [ByteArray.size_set!]; exact hB.2.1
@@ -193,16 +193,16 @@ theorem Region.chase_sound {R : Region} {nodes exits : List Abs} {fuel : Nat}
     obtain ⟨hok, h⟩ := h
     by_cases hl : B.nmisMin > R.limit
     · exact .inl ⟨hok, hl⟩
-    · rw [if_neg hl] at h
+    · rw [ite_eq_right hl] at h
       by_cases hs : R.stop B = true
-      · rw [if_pos hs] at h
+      · rw [ite_eq_left hs] at h
         obtain ⟨X, hX, hsub⟩ := List.any_eq_true.mp h
         exact .inr (.inl ⟨X, hX, Abs.sub_sound hsub hB⟩)
-      · rw [if_neg hs] at h
+      · rw [ite_eq_right hs] at h
         by_cases hn : nodes.any B.sub = true
         · obtain ⟨N, hN, hsub⟩ := List.any_eq_true.mp hn
           exact .inr (.inr ⟨N, R.node_exp hc hN, Abs.sub_sound hsub hB⟩)
-        · rw [if_neg hn] at h
+        · rw [ite_eq_right hn] at h
           split at h
           · exact absurd h (by simp)
           · next L hL =>
@@ -284,14 +284,14 @@ theorem Summary.applies_holds {U : Summary} {A : Abs} {rr c : Soft} (hE : U.entr
       by_cases h2 : te = 2
       · subst h2
         simp
-      · rw [if_neg h2] at hc
+      · rw [ite_eq_right h2] at hc
         by_cases h0 : te = 0
         · subst h0
           simp only [↓reduceIte, Bool.and_eq_true, beq_iff_eq] at hc
           rw [hc.1] at hAc
           simp only [beq_self_eq_true, ↓reduceIte] at hAc ⊢
           rw [hAc, hc.2]
-        · rw [if_neg h0] at hc
+        · rw [ite_eq_right h0] at hc
           exact Bool.noConfusion hc
     sizeS := hA.sizeS, sizeR := hsr, sizeT := hst, sizeM := hsm
     nmiOn := hA.nmiOn.trans hnmiOn, armed := hA.armed.trans harmed, hot := hA.hot.trans hhot

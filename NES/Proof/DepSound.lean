@@ -45,8 +45,8 @@ theorem Sim.ite {α} {Q : Regs → Regs → Prop} {r r' : Regs} {c c' : Prop} [D
     {p1 p2 q1 q2 : Prog α} (hc : c ↔ c') (h1 : c → Sim Q r p1 r' q1) (h2 : ¬c → Sim Q r p2 r' q2) :
     Sim Q r (if c then p1 else p2) r' (if c' then q1 else q2) := by
   by_cases h : c
-  · rw [if_pos h, if_pos (hc.mp h)]; exact h1 h
-  · rw [if_neg h, if_neg (fun h' => h (hc.mpr h'))]; exact h2 h
+  · rw [ite_eq_left h, ite_eq_left (hc.mp h)]; exact h1 h
+  · rw [ite_eq_right h, ite_eq_right (fun h' => h (hc.mpr h'))]; exact h2 h
 
 theorem Sim.write' {α} {Q : Regs → Regs → Prop} {r r' : Regs} {addr : UInt16} {v v' : UInt8} {f g : Unit → Prog α}
     (hv : v = v') (h : Sim Q r (f ()) r' (g ())) : Sim Q r (.write addr v f) r' (.write addr v' g) := by
@@ -62,8 +62,8 @@ inductive Quiet {α} (Q : Regs → Prop) : Regs → Prog α → Prop
 theorem Quiet.ite {α} {Q : Regs → Prop} {r : Regs} {c : Prop} [Decidable c] {p1 p2 : Prog α}
     (h1 : c → Quiet Q r p1) (h2 : ¬c → Quiet Q r p2) : Quiet Q r (if c then p1 else p2) := by
   by_cases h : c
-  · rw [if_pos h]; exact h1 h
-  · rw [if_neg h]; exact h2 h
+  · rw [ite_eq_left h]; exact h1 h
+  · rw [ite_eq_right h]; exact h2 h
 
 /-- What the table promises of a program. -/
 structure Dep.Good (d : Dep) (p : Prog Unit) : Prop where

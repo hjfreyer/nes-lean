@@ -208,12 +208,12 @@ theorem look_mem (s : Soft) (addr : UInt16) (hm : isMem addr = true) (ha : s.arm
 theorem poke_ram (s : Soft) (addr : UInt16) (v : UInt8) (hm : addr < 0x2000) (ha : s.armed = false)
     (hl : s.late = false) : s.poke addr v = { s with ram := s.ram.set! (addr &&& 0x07FF).toNat v } := by
   unfold poke
-  rw [if_pos hm, ha, ← hl]
+  rw [ite_eq_left hm, ha, ← hl]
 
 theorem poke_4016 (s : Soft) (v : UInt8) (ha : s.armed = false) (hl : s.late = false) :
     s.poke 0x4016 v = s := by
   unfold poke
-  rw [if_neg (by decide), if_neg (by decide), ha]
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ha]
   cases s
   simp_all
 
@@ -250,7 +250,7 @@ theorem Prog.soft_follows {α} (k : Cartridge) (nmi : Bool → Prop) (p : Prog �
       obtain ⟨hr1, hram1, _, hc⟩ := Bare.read_cases k addr b v b1 hrd
       obtain ⟨hl1, hm1⟩ := Bare.read_port k addr b v b1 hrd hl
       rcases hc with ⟨hmem, hv, _⟩ | ⟨_, hp⟩
-      · simp only [Prog.soft, hmem, if_true] at hs
+      · simp only [Prog.soft, hmem, ite_true] at hs
         rw [Soft.look_mem s addr hmem ha hlate] at hs
         have hpk : s.peek k.prgRom addr = v := by
           rw [hv]; unfold Soft.peek busByte; rw [hram]
