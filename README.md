@@ -35,6 +35,15 @@ file:
 | `Cpu.lean` | `NesCpu`, `NesCpu.Shared.h`, `NesMemoryManager`, `NesControlManager`, `NesController` |
 | `Console.lean` | `NesConsole` (power-on, reset, running a frame) |
 
+The rest of `NES/` is for proofs about programs, and is not part of the model:
+
+| Lean | What it is for |
+| --- | --- |
+| `Bare.lean`, `Step.lean`, `Refine.lean`, `Exact.lean`, `Trail.lean` | The bare machine: what code sees if it only uses RAM, ROM and the controller ports. Rules for stepping it symbolically, and the proof that the console does what the bare machine does, hardware included. |
+| `Bus.lean` | The bus-cycle, DMA and instruction code again, as a syntax tree, proved equal to the original. It exists so that a statement about every bus cycle takes one induction. |
+| `Blind.lean`, `BlindFrame.lean`, `BlindBare.lean` | Two runs that differ only in what player 1 holds: a checker that runs one of them and refuses when an instruction is about to look at a difference, its soundness for whole frames, and the bridge that lets a stretch of code proved on the bare machine stand in where the checker refuses. |
+| `Partial.lean` | An earlier approach (a console with unknown bits). Its soundness theorem is not proved and nothing depends on it any more. |
+
 ## What is modelled
 
 Everything that can change what the console does next, for an NTSC NES-001 with two
