@@ -28,7 +28,10 @@ for o, md in zip(ops, modes):
 
 out = ['import NES.DepSound', '',
        '/-! # The dependency table, opcode by opcode', '',
-       'Written by `scripts/gen_dep.py`. -/', '', 'namespace NES', '']
+       'Written by `scripts/gen_dep.py`. -/', '',
+       '-- One proof at a time: checked side by side, the proofs need more threads than a small\n'
+       '-- build machine gives.',
+       'set_option Elab.async false', '', 'namespace NES', '']
 for o, md in pairs:
     out.append(f"theorem Dep.good_{o}_{md} : ∀ d, Dep.forMode .{o} .{md} = some d → d.Good (Cpu.bodyOf .{o} .{md}) := by dep_good")
 out.append('')

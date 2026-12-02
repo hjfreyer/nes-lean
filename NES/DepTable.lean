@@ -4,6 +4,10 @@ import NES.DepSound
 
 Written by `scripts/gen_dep.py`. -/
 
+-- One proof at a time: checked side by side, the proofs need more threads than a small
+-- build machine gives.
+set_option Elab.async false
+
 namespace NES
 
 theorem Dep.good_ora_indX : ∀ d, Dep.forMode .ora .indX = some d → d.Good (Cpu.bodyOf .ora .indX) := by dep_good
