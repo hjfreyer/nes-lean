@@ -14,7 +14,7 @@ def table(name):
 ops, modes = table("opTable"), table("addrModeTable")
 assert len(ops) == 256 and len(modes) == 256
 
-abs_src = (root / "NES" / "Abs.lean").read_text()
+abs_src = (root / "NES" / "Dep.lean").read_text()
 m = re.search(r"def Dep.forOp : Op → Option Dep\n(.*?)\n  \| _ => none", abs_src, re.S)
 covered = set()
 for line in m.group(1).splitlines():

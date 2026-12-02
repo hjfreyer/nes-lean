@@ -1,4 +1,5 @@
 import NES.Soft
+import NES.Dep
 
 /-! # An analyser for the machine without hardware
 
@@ -104,91 +105,6 @@ structure Abs where
   /-- an NMI may be taken right now -/
   pend : Bool := false
   deriving Inhabited
-
-/-- Which registers an instruction looks at (`r…`) and which it may change (`w…`); for the
-status byte, which bits. The program counter and the stack pointer are always known.
-`pure`: the instruction writes nothing and falls through to `pc + len`. -/
-structure Dep where
-  ra : Bool := false
-  rx : Bool := false
-  ry : Bool := false
-  rps : UInt8 := 0
-  wa : Bool := false
-  wx : Bool := false
-  wy : Bool := false
-  wps : UInt8 := 0
-  pure : Bool := false
-  len : UInt16 := 1
-  deriving Inhabited, DecidableEq
-
-def Dep.forOp : Op → Option Dep
-  | .adc | .sbc => some { ra := true, rps := 0x01, wa := true, wps := 0xC3, pure := true }
-  | .and | .eor | .ora => some { ra := true, wa := true, wps := 0x82, pure := true }
-  | .aslAcc | .lsrAcc => some { ra := true, wa := true, wps := 0x83 }
-  | .rolAcc | .rorAcc => some { ra := true, rps := 0x01, wa := true, wps := 0x83 }
-  | .aslMemory | .lsrMemory => some { wps := 0x83 }
-  | .rolMemory | .rorMemory => some { rps := 0x01, wps := 0x83 }
-  | .bcc | .bcs => some { rps := 0x01 }
-  | .beq | .bne => some { rps := 0x02 }
-  | .bmi | .bpl => some { rps := 0x80 }
-  | .bvc | .bvs => some { rps := 0x40 }
-  | .bit => some { ra := true, wps := 0xC2, pure := true }
-  | .clc | .sec => some { wps := 0x01 }
-  | .cld | .sed => some { wps := 0x08 }
-  | .cli | .sei => some { wps := 0x04 }
-  | .clv => some { wps := 0x40 }
-  | .cpa => some { ra := true, wps := 0x83, pure := true }
-  | .cpx => some { rx := true, wps := 0x83, pure := true }
-  | .cpy => some { ry := true, wps := 0x83, pure := true }
-  | .dec | .inc => some { wps := 0x82 }
-  | .dex | .inx => some { rx := true, wx := true, wps := 0x82 }
-  | .dey | .iny => some { ry := true, wy := true, wps := 0x82 }
-  | .jmpAbs | .jmpInd | .jsr | .rts | .nop => some {}
-  | .rti | .plp => some { wps := 0xFF }
-  | .lda => some { wa := true, wps := 0x82, pure := true }
-  | .ldx => some { wx := true, wps := 0x82, pure := true }
-  | .ldy => some { wy := true, wps := 0x82, pure := true }
-  | .pha | .sta => some { ra := true }
-  | .php => some { rps := 0xFF }
-  | .pla => some { wa := true, wps := 0x82 }
-  | .stx | .txs => some { rx := true }
-  | .sty => some { ry := true }
-  | .tax => some { ra := true, wx := true, wps := 0x82 }
-  | .tay => some { ra := true, wy := true, wps := 0x82 }
-  | .tsx => some { wx := true, wps := 0x82 }
-  | .txa => some { rx := true, wa := true, wps := 0x82 }
-  | .tya => some { ry := true, wa := true, wps := 0x82 }
-  | _ => none
-
-/-- The table for an operation in an addressing mode: the operation's entry, plus the
-index register the mode adds. -/
-def Dep.forMode (o : Op) (mode : AddrMode) : Option Dep :=
-  match Dep.forOp o with
-  | none => none
-  | some d =>
-    let d := match mode with
-      | .zeroX | .absX | .absXW | .indX => { d with rx := true }
-      | .zeroY | .absY | .absYW | .indY | .indYW => { d with ry := true }
-      | _ => d
-    let len : UInt16 := match mode with
-      | .none | .acc | .imp => 1
-      | .imm | .rel | .zero | .zeroX | .zeroY | .indX | .indY | .indYW => 2
-      | _ => 3
-    some { d with len := len }
-
-/-- The table for an opcode. -/
-def depOf (op : UInt8) : Option Dep := Dep.forMode opTable[op.toNat]! addrModeTable[op.toNat]!
-
-/-- The interrupt sequence pushes the whole status byte and sets I. -/
-def Dep.irq : Dep := { rps := 0xFF, wps := 0x04 }
-
-/-- An operation in an addressing mode, after its opcode byte. -/
-def Cpu.bodyOf (o : Op) (mode : AddrMode) : Prog Unit := do
-  let operand ← Cpu.fetchOperand mode
-  Cpu.execOp o mode operand
-
-/-- The instruction after its opcode byte. -/
-def Cpu.body (op : UInt8) : Prog Unit := Cpu.bodyOf opTable[op.toNat]! addrModeTable[op.toNat]!
 
 /-! ## Running an instruction on every case -/
 
@@ -302,30 +218,31 @@ def Abs.tick (pend : Bool) (A : Abs) : Abs :=
     hot := if A.nmiOn then 2 else A.hot - 1
     pend := pend }
 
+/-- The registers after a group of runs; `o` is the first of them. -/
+def Abs.afterRegs (A : Abs) (d : Dep) (o : Out) (G : List Out) : Abs :=
+  let m := d.rps ||| d.wps
+  { A with
+    a := if d.ra || d.wa then AV.ofSet o.regs.a (BSet.ofList (G.map (·.regs.a))) else A.a
+    x := if d.rx || d.wx then AV.ofSet o.regs.x (BSet.ofList (G.map (·.regs.x))) else A.x
+    y := if d.ry || d.wy then AV.ofSet o.regs.y (BSet.ofList (G.map (·.regs.y))) else A.y
+    sp := o.regs.sp
+    pc := o.regs.pc
+    ps := (A.ps &&& ~~~m) ||| (o.regs.ps &&& m)
+    psU := (A.psU &&& ~~~m) ||| G.foldl (fun acc g => acc ||| ((g.regs.ps ^^^ o.regs.ps) &&& m)) 0
+    nmiOn := match o.log.ctl with | [] => A.nmiOn | v :: _ => v &&& 0x80 != 0
+    armed := A.armed || o.log.ctl.any (· &&& 0x80 != 0) }
+
 /-- The state after a group of runs that end at the same place: the first stands for the
 group, and each register and each byte written holds what one of them left there. -/
 def Abs.after (A : Abs) (d : Dep) (G : List Out) : Option Abs :=
   match G with
   | [] => none
   | o :: _ =>
-    let cells := o.log.cells
-    let ctl := o.log.ctl
-    if G.all (fun g => g.regs.sp == o.regs.sp && g.regs.pc == o.regs.pc && g.log.cells == cells && g.log.ctl == ctl) then
-      let m := d.rps ||| d.wps
-      let diff := G.foldl (fun acc g => acc ||| ((g.regs.ps ^^^ o.regs.ps) &&& m)) 0
-      let A1 : Abs := { A with
-        a := if d.ra || d.wa then AV.ofSet o.regs.a (BSet.ofList (G.map (·.regs.a))) else A.a
-        x := if d.rx || d.wx then AV.ofSet o.regs.x (BSet.ofList (G.map (·.regs.x))) else A.x
-        y := if d.ry || d.wy then AV.ofSet o.regs.y (BSet.ofList (G.map (·.regs.y))) else A.y
-        sp := o.regs.sp
-        pc := o.regs.pc
-        ps := (A.ps &&& ~~~m) ||| (o.regs.ps &&& m)
-        psU := (A.psU &&& ~~~m) ||| diff
-        nmiOn := match ctl with | [] => A.nmiOn | v :: _ => v &&& 0x80 != 0
-        armed := A.armed || ctl.any (· &&& 0x80 != 0) }
-      let A2 := o.picks.foldl (fun A p => A.setKnown p.1 p.2) A1
-      some (cells.foldl (fun A i =>
-        A.setCell i ((o.log.find i).getD 0) (BSet.ofList (G.map fun g => (g.log.find i).getD 0))) A2)
+    if G.all (fun g => g.regs.sp == o.regs.sp && g.regs.pc == o.regs.pc && g.log.cells == o.log.cells &&
+        g.log.ctl == o.log.ctl) then
+      some (o.log.cells.foldl (fun A i =>
+          A.setCell i ((o.log.find i).getD 0) (BSet.ofList (G.map fun g => (g.log.find i).getD 0)))
+        (o.picks.foldl (fun A p => A.setKnown p.1 p.2) (A.afterRegs d o G)))
     else none
 
 /-- What decides which group a run is in: where it ends, the flags it wrote, and the
@@ -348,34 +265,50 @@ def Abs.iSet (A : Abs) : Bool := A.psU &&& 0x04 == 0 && A.ps &&& 0x04 != 0
 /-- An NMI may follow the instruction that starts here. -/
 def Abs.canNmi (A : Abs) : Bool := A.armed || (decide (0 < A.hot) && A.age.isNone)
 
-/-- The states after the interrupt sequence. -/
-def Abs.nmi (rom : ByteArray) (B : Abs) : Option (List Abs) := do
-  let outs ← B.runs rom Dep.irq (some true) Cpu.irq B.pc
-  let succs ← (groupOuts Dep.irq outs).mapM fun G => B.after Dep.irq G
-  return succs.map fun C => { C with armed := false, age := some 0, nmisMin := C.nmisMin + 1, pend := false }
+/-- The states a list of runs leads to, group by group. -/
+def Abs.grouped (A : Abs) (d : Dep) (outs : List Out) : Option (List Abs) :=
+  (groupOuts d outs).mapM fun G => A.after d G
 
-/-- One instruction: states that cover everything it can lead to. `none`: the analyser
-cannot tell. -/
-def Abs.step (rom : ByteArray) (A : Abs) : Option (List Abs) := do
-  guard (A.pc ≥ 0x8000 && A.iSet)
-  let op := rom[(A.pc.toNat - 0x8000) % rom.size]!
-  let d ← depOf op
-  let succs ← match A.runs rom d none (Cpu.body op) (A.pc + 1) with
-    | some outs => (groupOuts d outs).mapM fun G => A.after d G
-    | none =>
-      if d.pure then
-        some [{ A with
-          a := if d.wa then AV.any else A.a
-          x := if d.wx then AV.any else A.x
-          y := if d.wy then AV.any else A.y
-          pc := A.pc + d.len
-          psU := A.psU ||| d.wps }]
+/-- For an instruction that only loads or compares and has too many runs to follow: what
+it may write is unknown afterwards. -/
+def Abs.coarse (A : Abs) (d : Dep) : Abs :=
+  { A with
+    a := if d.wa then AV.any else A.a
+    x := if d.wx then AV.any else A.x
+    y := if d.wy then AV.any else A.y
+    pc := A.pc + d.len
+    psU := A.psU ||| d.wps }
+
+/-- The states after the instruction with opcode `op`, the clock aside. -/
+def Abs.instrSuccs (rom : ByteArray) (A : Abs) (op : UInt8) : Option (List Abs) :=
+  match depOf op with
+  | none => none
+  | some d =>
+    match A.runs rom d none (Cpu.body op) (A.pc + 1) with
+    | some outs => A.grouped d outs
+    | none => if d.pure then some [A.coarse d] else none
+
+/-- An NMI has been taken. -/
+def Abs.taken (C : Abs) : Abs :=
+  { C with armed := false, age := some 0, nmisMin := C.nmisMin + 1, pend := false }
+
+/-- The states after the interrupt sequence. -/
+def Abs.nmi (rom : ByteArray) (B : Abs) : Option (List Abs) :=
+  match B.runs rom Dep.irq (some true) Cpu.irq B.pc with
+  | none => none
+  | some outs => (B.grouped Dep.irq outs).map (·.map Abs.taken)
+
+/-- One step: states that cover everything it can lead to. `none`: the analyser cannot
+tell. -/
+def Abs.step (rom : ByteArray) (A : Abs) : Option (List Abs) :=
+  if A.pc ≥ 0x8000 && A.iSet then
+    match A.instrSuccs rom rom[(A.pc.toNat - 0x8000) % rom.size]! with
+    | none => none
+    | some succs =>
+      if (succs.map (Abs.tick A.canNmi)).all Abs.iSet then
+        if A.pend then (A.nmi rom).map (succs.map (Abs.tick A.canNmi) ++ ·) else some (succs.map (Abs.tick A.canNmi))
       else none
-  let succs := succs.map (Abs.tick A.canNmi)
-  guard (succs.all Abs.iSet)
-  if A.pend then
-    return succs ++ (← A.nmi rom)
-  else return succs
+  else none
 
 /-! ## Comparing and joining -/
 
@@ -398,6 +331,7 @@ def Abs.cellSub (A B : Abs) (i : Nat) : Bool :=
 /-- Every state of `A` is a state of `B`. -/
 def Abs.sub (A B : Abs) : Bool :=
   A.pc == B.pc && A.sp == B.sp && A.nmiOn == B.nmiOn && A.armed == B.armed && A.hot == B.hot && A.pend == B.pend &&
+  B.ram.size == 2048 && B.tag.size == 2048 && B.small.size == 2048 &&
   (B.age.isNone || A.age == B.age) && decide (B.nmisMin ≤ A.nmisMin) &&
   A.a.sub B.a && A.x.sub B.x && A.y.sub B.y &&
   A.psU &&& ~~~B.psU == 0 && (A.ps ^^^ B.ps) &&& ~~~B.psU == 0 &&

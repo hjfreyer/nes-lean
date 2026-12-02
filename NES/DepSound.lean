@@ -1,4 +1,4 @@
-import NES.Abs
+import NES.Dep
 import Std.Tactic.BVDecide
 
 /-! # The dependency table is right
@@ -160,7 +160,7 @@ macro "dep_good_core" : tactic =>
         | exact absurd hp (by decide)
         | (obtain ⟨a, x, y, sp, pc, ps⟩ := r
            quiet_tree
-           all_goals (first | exact ⟨rfl, rfl⟩ | (constructor <;> first | rfl | ((try simp only []); bv_decide))))))
+           all_goals (constructor <;> first | rfl | bv_decide | (dsimp only; bv_decide)))))
 
 
 /-- Prove a line of the dependency table. -/
