@@ -17,7 +17,8 @@ namespace NES
 
 namespace Prog
 
-/-- Run a program on the bare machine. -/
+/-- Run a program on the bare machine. A program that asks for the cycle counter or
+whether an NMI is due (the interrupt sequence, `BRK`) does not run there. -/
 def bare {α} (k : Cartridge) : Prog α → Bare → Option (α × Bare)
   | .done a, b => some (a, b)
   | .getRegs f, b => (f b.regs).bare k b
@@ -31,7 +32,7 @@ def bare {α} (k : Cartridge) : Prog α → Bare → Option (α × Bare)
     | some b' => (f ()).bare k b'
     | none => none
   | .cycle _, _ => none
-  | .takeNmi f, b => (f false).bare k b
+  | .takeNmi _, _ => none
   | .quirk _ f, b => (f ()).bare k b
 
 /-- Any program meets a triple whose precondition is false. -/
@@ -94,18 +95,7 @@ theorem run_bare {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : α) (b
       mvcgen [hwr, hf]
     · simp at h
   | cycle f ih => intro b a b' h; simp [bare] at h
-  | takeNmi f ih =>
-    intro b a b' h
-    simp only [bare] at h
-    have hf := ih false b a b' h
-    have hp := liftHw_idle k b Cpu.pollNmi false Cpu.pollNmi_idle
-    have hf' : ∀ v, ⦃fun s => ⌜v = false ∧ (SeesHw k b s).down⌝⦄ (f v).run
-        ⦃⇓ v => ⌜v = a⌝ ∧ SeesHw k b'⦄ := by
-      intro v s hs
-      obtain ⟨rfl, hs⟩ := hs
-      exact hf s hs
-    unfold Prog.run
-    mvcgen [hp, hf']
+  | takeNmi f ih => intro b a b' h; simp [bare] at h
   | quirk q f ih =>
     intro b a b' h
     simp only [bare] at h

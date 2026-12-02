@@ -16,3 +16,4 @@ import NES.Soft
 import NES.Hunt
 import NES.Core
 import NES.SoftRun
+import NES.Follow

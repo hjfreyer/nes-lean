@@ -98,7 +98,7 @@ theorem Prog.bare_ext {α} (k : Cartridge) (p : Prog α) : ∀ (b : Bare) (a : �
       exact (Bare.write_ext addr v b b1 hw).trans (ih _ _ _ _ h)
     · cases h
   | cycle f ih => intro b a b' h; cases h
-  | takeNmi f ih => intro b a b' h; exact ih _ _ _ _ h
+  | takeNmi f ih => intro b a b' h; cases h
   | quirk q f ih => intro b a b' h; exact ih _ _ _ _ h
 
 theorem Bare.step_ext (k : Cartridge) (b b' : Bare) (h : b.step k = some b') : b.hw.Ext b'.hw := by
@@ -149,7 +149,7 @@ theorem Prog.bare_congr {α} (k k' : Cartridge) (h : k.prgRom = k'.prgRom) (p : 
     intro b
     simp only [Prog.bare, ih]
   | cycle f ih => intro b; rfl
-  | takeNmi f ih => intro b; exact ih _ _
+  | takeNmi f ih => intro b; rfl
   | quirk q f ih => intro b; exact ih _ _
 
 theorem Bare.steps_congr (k k' : Cartridge) (h : k.prgRom = k'.prgRom) : ∀ (n : Nat) (b : Bare),

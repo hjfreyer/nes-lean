@@ -20,7 +20,7 @@ theorem Prog.bare_bind {α β} (k : Cartridge) (p : Prog α) (f : α → Prog β
   | read a g ih => intro b; simp only [Prog.bind, Prog.bare]; split <;> simp [ih]
   | write a v g ih => intro b; simp only [Prog.bind, Prog.bare]; split <;> simp [ih]
   | cycle g ih => intro b; simp [Prog.bind, Prog.bare]
-  | takeNmi g ih => intro b; simp [Prog.bind, Prog.bare, ih]
+  | takeNmi g ih => intro b; simp [Prog.bind, Prog.bare]
   | quirk q g ih => intro b; simp [Prog.bind, Prog.bare, ih]
 
 theorem Prog.bare_pure {α} (k) (a : α) (b : Bare) : (pure a : Prog α).bare k b = some (a, b) := rfl
