@@ -73,6 +73,30 @@ def runFrame (inp : Input) (s : Console) : Console :=
 def play (s : Console) (pads : List UInt8) : Console :=
   pads.foldl (fun s b => runFrame { pad1 := b } s) s
 
+/-! ## Inside a frame
+
+`runFrame` and `play` give the state at the end of a frame. The definitions below name
+the states in between, one per instruction, so that a statement can speak of every
+instruction a run executes. `NES/Proof/SubFrame.lean` proves that they follow the same
+run. -/
+
+/-- The states `frameLoop` passes through: the console before each instruction it runs,
+in order. -/
+def frameStates (frame : UInt32) : Nat → Console → List Console
+  | 0, _ => []
+  | fuel + 1, s =>
+    if s.hw.ppu.frameCount == frame then s :: frameStates frame fuel (Cpu.exec s).2 else []
+
+/-- The console before each instruction of the frame `runFrame inp s` runs. -/
+def runFrameStates (inp : Input) (s : Console) : List Console :=
+  let s := (setNext inp s).2
+  frameStates s.hw.ppu.frameCount 40000 s
+
+/-- The console before each instruction of `play s pads`, frame after frame. -/
+def playStates : Console → List UInt8 → List Console
+  | _, [] => []
+  | s, b :: r => runFrameStates { pad1 := b } s ++ playStates (runFrame { pad1 := b } s) r
+
 /-- One turn of Mesen's main loop: run a frame, then act on the reset and power buttons
 if the frame sampled them as pressed. `inputs` is the stream of inputs in the order
 Mesen samples them (the lines of a movie file); the result is what is left of it.

@@ -7,7 +7,8 @@ for proofs:
 - `State.lean`: the state of every component, and the monads the model runs in.
 - `Cartridge.lean`, `Ppu.lean`, `Apu.lean`, `OpTable.lean`, `Prog.lean`, `Cpu.lean`: the
   components, following Mesen's `Core/NES` file for file.
-- `Console.lean`: power-on, reset, running a frame, playing a list of inputs.
+- `Console.lean`: power-on, reset, running a frame, playing a list of inputs, and the
+  states a run passes through instruction by instruction (`playStates`).
 
 It is exactly what `nes-replay` runs when the model is compared with Mesen, and it is
 the only part of nes-lean that a theorem about a game needs to be *stated*. A project
