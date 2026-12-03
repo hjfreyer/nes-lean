@@ -198,3 +198,71 @@ def main():
     extra = open("scripts/rules_extra.lean").read()
     open("NES/Proof/Rules.lean", "w").write(HEADER + "\n" + "\n".join(OUT) + "\n" + extra + "\nend NES\n")
 main()
+
+# ---------------------------------------------------------------- decoded instructions
+# NES/Proof/Asm.lean: every rule's right-hand side as a function of the machine, with the
+# operand bytes as arguments, and the rule restated as "a step is this instruction".
+import re
+
+OPS_HEADER = '''import NES.Proof.Rules
+
+/-! # Instructions as functions of the machine
+
+`Rule.ldaZp` says what a step does when the opcode at the program counter is `lda zp`.
+Here the same right-hand side is a function, `Asm.ldaZp z : Bare → Bare`, with the operand
+bytes as arguments, so that a stretch of cartridge code can be written down as a Lean
+program: a `do` block of instructions that no longer mentions the ROM. `Asm.ldaZp_step`
+is the rule again, saying that a step of the machine at such an opcode is that function.
+
+An instruction with two outcomes has one function for each (`Asm.beq_taken`,
+`Asm.beq_not`, `Asm.ldaIndY`, `Asm.ldaIndYCross`); the step theorem's side conditions say
+which applies. Operand names: `o1` and `o2` are the bytes after the opcode. For a taken
+branch `o2` is the byte after the instruction, which the CPU also reads.
+
+This file is written by `scripts/gen_rules.py` from the rules; do not edit it. -/
+
+set_option linter.unusedVariables false
+
+namespace NES
+
+open Bare (B)
+
+variable (k : Cartridge) (a x y sp : UInt8) (pc : UInt16) (ps : UInt8) (ram : ByteArray) (bus : UInt8)
+  (port : Port) (hw : Trail)
+'''
+
+def hyp_names(hyps):
+    names, depth, start = [], 0, None
+    for i, c in enumerate(hyps):
+        if c == "(":
+            if depth == 0: start = i
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                names.append(hyps[start + 1:i].split(":")[0].strip())
+    return names
+
+def gen_ops(rules_text):
+    out = [OPS_HEADER]
+    pat = re.compile(r"/-- ((?:(?!-/).)*?) -/\n@\[nes_rule\] theorem Rule\.(\w+) (.*?) :\n\s+\(B a x y sp pc ps ram bus port hw\)\.step k =\n\s+some \((B .*?)\) := by", re.S)
+    n = 0
+    for doc, name, hyps, rhs in pat.findall(rules_text):
+        n += 1
+        body = rhs.replace(B2, "o2").replace(B1, "o1")
+        assert "busByte" not in body, name
+        params, args = "", ""
+        if re.search(r"\bk\b", body): params += " (k : Cartridge)"; args += " k"
+        if re.search(r"\bo1\b", body): params += " (o1 : UInt8)"; args += f" {B1}"
+        if re.search(r"\bo2\b", body):
+            params += " (o2 : UInt8)"
+            args += f" {B2}"
+        out.append(f"/-- {doc} -/")
+        out.append(f"def Asm.{name}{params} : Bare → Bare\n  | ⟨⟨a, x, y, sp, pc, ps⟩, ram, bus, port, hw⟩ =>\n    {body}\n")
+        out.append(f"theorem Asm.{name}_step {hyps} :\n    (B a x y sp pc ps ram bus port hw).step k =\n"
+                   f"      some (Asm.{name}{args} (B a x y sp pc ps ram bus port hw)) :=\n"
+                   f"  Rule.{name} k a x y sp pc ps ram bus port hw {' '.join(hyp_names(hyps))}\n")
+    assert n == rules_text.count("@[nes_rule] theorem"), (n, rules_text.count("@[nes_rule] theorem"))
+    open("NES/Proof/Asm.lean", "w").write("\n".join(out) + "\nend NES\n")
+
+gen_ops(open("NES/Proof/Rules.lean").read())

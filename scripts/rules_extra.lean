@@ -88,6 +88,27 @@ abbrev rtsAddr (ram : ByteArray) (sp : UInt8) : UInt16 :=
   op_rule [hop, h0, h1, h2, hI, hram, Mem.rval, Mem.wram, Cpu.znClear, ByteArray.set!_set!]
   rw [PSFlags.nz_comm]
 
+/-- `dec zp` -/
+@[nes_rule] theorem Rule.decZp (hop : busByte ram k pc = 0xc6) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B a x y sp (pc + 1 + 1) (Cpu.znClear ps (ram[(busByte ram k (pc + 1)).toNat]! - 1))
+        (ram.set! (busByte ram k (pc + 1)).toNat (ram[(busByte ram k (pc + 1)).toNat]! - 1))
+        (ram[(busByte ram k (pc + 1)).toNat]! - 1)
+        port.tick.tick.tick.tick.tick (hw.run [.R, .R, .R, .W, .W])) := by
+  op_rule [hop, h0, h1, hI, zp_lt, zp_idx, Cpu.znClear, ByteArray.set!_set!]
+  rw [PSFlags.nz_comm]
+
+/-- `inc zp` -/
+@[nes_rule] theorem Rule.incZp (hop : busByte ram k pc = 0xe6) (h0 : pc ≥ 0x8000) (h1 : pc + 1 ≥ 0x8000)
+    (hI : ps &&& PSFlags.interrupt ≠ 0) :
+    (B a x y sp pc ps ram bus port hw).step k =
+      some (B a x y sp (pc + 1 + 1) (Cpu.znClear ps (ram[(busByte ram k (pc + 1)).toNat]! + 1))
+        (ram.set! (busByte ram k (pc + 1)).toNat (ram[(busByte ram k (pc + 1)).toNat]! + 1))
+        (ram[(busByte ram k (pc + 1)).toNat]! + 1)
+        port.tick.tick.tick.tick.tick (hw.run [.R, .R, .R, .W, .W])) := by
+  op_rule [hop, h0, h1, hI, zp_lt, zp_idx, Cpu.znClear, ByteArray.set!_set!]
+  rw [PSFlags.nz_comm]
 /-! ## Branches -/
 
 /-- Where a branch at `pc` with offset byte `off` goes when taken. -/

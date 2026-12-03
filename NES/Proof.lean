@@ -12,6 +12,7 @@ import NES.Proof.BlindFrame
 import NES.Proof.SubFrame
 import NES.Proof.BlindBare
 import NES.Proof.Rules
+import NES.Proof.Asm
 import NES.Proof.Soft
 import NES.Proof.Hunt
 import NES.Proof.Core
