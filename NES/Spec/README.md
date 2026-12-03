@@ -12,8 +12,8 @@ for proofs:
 
 It is exactly what `nes-replay` runs when the model is compared with Mesen, and it is
 the only part of nes-lean that a theorem about a game needs to be *stated*. A project
-that proves things about a cartridge states them on `NES.Console` and imports nothing
-from `NES/Proof/` in its own specification.
+that proves things about a cartridge states them on `NES.Console` and needs nothing
+else in its own specification.
 
 ## Why changes here are high risk
 
@@ -33,8 +33,8 @@ theorem stated on it a theorem about some other machine, and no proof will notic
 
 - Definitions only. No `theorem`, `sorry`, `axiom`, `opaque`, `unsafe`, `partial`,
   `implemented_by` or `extern`.
-- No import from `NES/Proof/`. Files here import each other and Lean's own libraries.
+- Files here import each other and Lean's own libraries, nothing else.
 - No change made to ease a proof. If the model is awkward to reason about, build a more
-  convenient machine in `NES/Proof/` and prove that the console follows it.
+  convenient machine where the proofs are and prove that the console follows it.
 
 `scripts/check_layering.py` checks the first two rules and runs in CI.

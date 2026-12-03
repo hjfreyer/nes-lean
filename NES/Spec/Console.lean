@@ -77,7 +77,7 @@ def play (s : Console) (pads : List UInt8) : Console :=
 
 `runFrame` and `play` give the state at the end of a frame. The definitions below name
 the states in between, one per instruction, so that a statement can speak of every
-instruction a run executes. `NES/Proof/SubFrame.lean` proves that they follow the same
+instruction a run executes. `NESProof/SubFrame.lean` in glitchhunt proves that they follow the same
 run. -/
 
 /-- The states `frameLoop` passes through: the console before each instruction it runs,

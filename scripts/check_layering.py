@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Check the rules of NES/Spec/README.md and NES/Proof/README.md that can be checked by
-reading the source: the model imports nothing from the proofs and holds definitions
-only, and nothing is assumed without proof anywhere.
+"""Check the rules of NES/Spec/README.md that can be checked by reading the source: the
+model imports nothing but itself and Lean, and holds definitions only.
 
 Run from the repository root: python3 scripts/check_layering.py
 """
@@ -24,8 +23,9 @@ def main():
     for path in sorted(pathlib.Path('NES').rglob('*.lean')):
         spec = 'Spec' in path.parts
         for n, line in enumerate(code_lines(path.read_text()), 1):
-            if spec and re.match(r'\s*import\s+NES\.Proof\b', line):
-                bad.append(f'{path}:{n}: the model imports a proof module')
+            m = re.match(r'\s*import\s+(\S+)', line)
+            if spec and m and not re.match(r'(NES\.Spec(\.\w+)*|Lean|Std(\.\w+)*|Init(\.\w+)*)$', m.group(1)):
+                bad.append(f'{path}:{n}: the model imports {m.group(1)}')
             for word in (BANNED_SPEC if spec else BANNED_ALL):
                 if re.search(r'(?<![\w.])' + word + r'(?![\w.])', line):
                     bad.append(f'{path}:{n}: `{word}`')

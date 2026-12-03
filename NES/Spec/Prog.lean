@@ -6,7 +6,7 @@ The 6502's instructions are written once, as programs that can do five things: l
 the registers, change them, read a byte from the bus, write a byte to it, and a few
 special requests to the rest of the CPU. `Prog.run` (in `NES.Spec.Cpu`) runs such a program on
 the whole console, where every bus access is a full cycle of PPU, audio and DMA.
-`Prog.bare` runs it on nothing but registers, RAM and ROM. `NES.Proof.Refine` proves the two
+`Prog.bare` runs it on nothing but registers, RAM and ROM. `NESProof.Refine` in glitchhunt proves the two
 agree whenever nothing can interrupt the code. -/
 
 namespace NES
