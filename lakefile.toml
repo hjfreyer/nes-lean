@@ -6,6 +6,9 @@ defaultTargets = ["NES"]
 name = "NES"
 # `vcgen` is Lean's replacement for `mvcgen` and still calls itself experimental.
 leanOptions = { weak.experimental.vcgen = true }
+# Compiled to native code, so that a library that imports this one and proves things by
+# evaluation (`native_decide`) runs the model at full speed without being compiled itself.
+precompileModules = true
 
 # Replays an FM2 movie on the model and prints RAM after every frame.
 [[lean_exe]]
