@@ -1,7 +1,11 @@
-import NES.Spec.OpTable
-import NES.Spec.Ppu
-import NES.Spec.Prog
-import NES.Spec.Apu
+module
+
+public import NES.Spec.OpTable
+public import NES.Spec.Ppu
+public import NES.Spec.Prog
+public import NES.Spec.Apu
+
+@[expose] public section
 
 /-!
 # Controllers, the CPU bus and the CPU (`NesControlManager`, `NesMemoryManager`, `NesCpu`)

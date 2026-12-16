@@ -1,3 +1,7 @@
+module
+
+
+@[expose] public section
 /-!
 # Machine state of the NES, laid out the way Mesen lays it out
 

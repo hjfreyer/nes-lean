@@ -1,4 +1,8 @@
-import NES.Spec.Cartridge
+module
+
+public import NES.Spec.Cartridge
+
+@[expose] public section
 
 /-!
 # The PPU (`NesPpu.cpp`, `BaseNesPpu.cpp`, `DefaultNesPpu.h`)

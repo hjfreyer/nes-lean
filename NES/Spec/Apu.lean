@@ -1,4 +1,8 @@
-import NES.Spec.State
+module
+
+public import NES.Spec.State
+
+@[expose] public section
 
 /-!
 # The APU (`Core/NES/APU`)
