@@ -1,4 +1,8 @@
-import NES.Spec.Cpu
+module
+
+public import NES.Spec.Cpu
+
+@[expose] public section
 
 /-!
 # The console (`NesConsole`, and the frame loop of `Emulator`)
