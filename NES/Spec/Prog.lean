@@ -33,7 +33,7 @@ inductive Prog (α : Type) : Type where
   | read : UInt16 → (UInt8 → Prog α) → Prog α
   | write : UInt16 → UInt8 → (Unit → Prog α) → Prog α
   /-- the CPU's cycle counter (only the unstable store opcodes look at it) -/
-  | cycle : (UInt64 → Prog α) → Prog α
+  | cycle : (Nat → Prog α) → Prog α
   /-- is an NMI due? If so it is taken: the answer picks the interrupt vector -/
   | takeNmi : (Bool → Prog α) → Prog α
   | quirk : Quirk → (Unit → Prog α) → Prog α
@@ -62,7 +62,7 @@ namespace Cpu
 @[inline] def modRegs (f : Regs → Regs) : Prog Unit := .getRegs fun r => .setRegs (f r) .done
 @[inline] def busRead (addr : UInt16) : Prog UInt8 := .read addr .done
 @[inline] def busWrite (addr : UInt16) (value : UInt8) : Prog Unit := .write addr value .done
-@[inline] def cycles : Prog UInt64 := .cycle .done
+@[inline] def cycles : Prog Nat := .cycle .done
 @[inline] def takeNmi : Prog Bool := .takeNmi .done
 @[inline] def quirk (q : Quirk) : Prog Unit := .quirk q .done
 

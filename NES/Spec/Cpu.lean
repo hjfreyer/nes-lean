@@ -157,8 +157,9 @@ samples the bus one master clock later than a write drives it. -/
 def startCpuCycleHw (forRead : Bool) : M Unit := do
   modCpu fun c => { c with
     masterClock := c.masterClock + (if forRead then 5 else 7)
-    cycleCount := c.cycleCount + 1 }
-  Ppu.run ((fun (c : Cpu) => c.masterClock - c.ppuOffset.toUInt64) (← getCpu))
+    cycleCount := if c.cycleStarted then c.cycleCount + 1 else c.cycleCount
+    cycleStarted := true }
+  Ppu.run ((fun (c : Cpu) => c.masterClock - c.ppuOffset.toNat) (← getCpu))
   -- `NesConsole::ProcessCpuClock`
   Apu.exec
 
@@ -172,7 +173,7 @@ def startCpuCycle (forRead : Bool) : CM Unit := do
 of the registers the interrupt logic looks at. -/
 def endCpuCycleHw (forRead irqDisabled : Bool) : M Unit := do
   modCpu fun c => { c with masterClock := c.masterClock + (if forRead then 7 else 5) }
-  Ppu.run ((fun (c : Cpu) => c.masterClock - c.ppuOffset.toUInt64) (← getCpu))
+  Ppu.run ((fun (c : Cpu) => c.masterClock - c.ppuOffset.toNat) (← getCpu))
   modCpu fun c =>
     { c with
       -- the internal NMI signal goes high the cycle after the edge is seen
@@ -818,8 +819,10 @@ def reset (softReset : Bool) (ppuOffset cpuOffset : UInt8) : CM Unit := do
   modCpu fun c =>
     let c := if softReset then c else { c with irqMask := 0xFF, runIrq := false }
     { c with
-      cycleCount := 0xFFFFFFFFFFFFFFFF
-      masterClock := 12 + cpuOffset.toUInt64
+      -- Mesen sets the count to -1, for the first cycle to wrap round to 0
+      cycleCount := 0
+      cycleStarted := false
+      masterClock := 12 + cpuOffset.toNat
       ppuOffset := ppuOffset }
   for _ in [0:8] do
     startCpuCycle true

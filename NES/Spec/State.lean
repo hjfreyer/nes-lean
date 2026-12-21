@@ -83,10 +83,22 @@ structure Regs where
 
 /-- `NesCpu` without the registers: the clock, the interrupt lines and the DMA state. -/
 structure Cpu where
-  cycleCount : UInt64 := 0
+  /-- The CPU cycle under way, counted from 0 at the first cycle after a reset. Mesen's
+  `_cycleCount` is a `uint64_t` that the reset sets to -1, so that the first cycle wraps it
+  round to 0; here the reset sets `cycleStarted` to false instead, and the first cycle sets
+  it back without counting. Nothing reads the count between the two.
+
+  The clocks and counters that only go up (this one, both master clocks, the PPU's frame
+  count and the stamps taken from them) are `Nat`s, not Mesen's fixed-width integers: the
+  hardware has no such counter to overflow. Mesen's 64-bit clocks would take thousands of
+  years to wrap, and its 32-bit frame count a little over two. -/
+  cycleCount : Nat := 0
+  /-- False from a reset until the first cycle after it starts. A console that has not been
+  reset yet counts from 0, as Mesen's does. -/
+  cycleStarted : Bool := true
   irqFlag : UInt8 := 0
   nmiFlag : Bool := false
-  masterClock : UInt64 := 0
+  masterClock : Nat := 0
   ppuOffset : UInt8 := 0
   needHalt : Bool := false
   spriteDmaTransfer : Bool := false
@@ -166,7 +178,7 @@ def zeroBytes (n : Nat) : ByteArray := ByteArray.mk (Array.replicate n 0)
 `_intensifyColorBits`, which Mesen caches but which are functions of `mask`; the fields
 used only by the "remove sprite limit" option; the second output buffer. -/
 structure Ppu where
-  masterClock : UInt64 := 0
+  masterClock : Nat := 0
   cycle : UInt32 := 0
   scanline : Int32 := 0
   videoRamAddr : UInt16 := 0
@@ -198,7 +210,7 @@ structure Ppu where
   previousTilePalette : UInt8 := 0
   updateVramAddrDelay : UInt8 := 0
   spriteIndex : UInt32 := 0
-  frameCount : UInt32 := 0
+  frameCount : Nat := 0
   updateVramAddr : UInt16 := 0
   preventVblFlag : Bool := false
   writeToggle : Bool := false
@@ -213,8 +225,8 @@ structure Ppu where
   memoryReadBuffer : UInt8 := 0
   statusFlags : PpuStatusFlags := {}
   ignoreVramRead : UInt32 := 0
-  openBusDecayStamp : Array UInt32 := Array.replicate 8 0
-  oamDecayCycles : Array UInt64 := Array.replicate 0x40 0
+  openBusDecayStamp : Array Nat := Array.replicate 8 0
+  oamDecayCycles : Array Nat := Array.replicate 0x40 0
   /-- `_corruptOamRow[32]` as a bit mask. -/
   corruptOamRow : UInt32 := 0
   /-- The picture: 256 x 240 colour indexes (the value read from palette RAM, before the
@@ -312,7 +324,7 @@ structure ApuFrameCounter where
   newValue : Int16 := 0
   writeDelayCounter : Int8 := 0
   irqFlag : Bool := false
-  irqFlagClearClock : UInt64 := 0
+  irqFlagClearClock : Nat := 0
   deriving Inhabited, DecidableEq
 
 /-- `NesApu`. Mesen runs the APU lazily: `currentCycle` counts CPU cycles and the channels

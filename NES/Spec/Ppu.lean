@@ -53,7 +53,7 @@ def setOpenBus (mask value : UInt8) (p : Ppu) : Ppu :=
     return { p with openBus := openBus, openBusDecayStamp := stamps }
 
 /-- `ReadSpriteRam`, including the optional OAM decay. -/
-def readSpriteRam (cpuCycle : UInt64) (addr : UInt8) (p : Ppu) : UInt8 × Ppu :=
+def readSpriteRam (cpuCycle : Nat) (addr : UInt8) (p : Ppu) : UInt8 × Ppu :=
   if !p.enableOamDecay then (p.spriteRam[addr.toNat]!, p)
   else
     let row := (addr >>> 3).toNat
@@ -70,7 +70,7 @@ def readSpriteRam (cpuCycle : UInt64) (addr : UInt8) (p : Ppu) : UInt8 × Ppu :=
     (p.spriteRam[addr.toNat]!, p)
 
 /-- `WriteSpriteRam`. -/
-def writeSpriteRam (cpuCycle : UInt64) (addr value : UInt8) (p : Ppu) : Ppu :=
+def writeSpriteRam (cpuCycle : Nat) (addr value : UInt8) (p : Ppu) : Ppu :=
   let p := { p with spriteRam := p.spriteRam.set! addr.toNat value }
   if p.enableOamDecay then
     { p with oamDecayCycles := p.oamDecayCycles.set! (addr >>> 3).toNat cpuCycle }
@@ -279,7 +279,7 @@ def processSpriteEvaluationEnd (cfg : Config) (p : Ppu) : Ppu :=
 
 /-- `ProcessSpriteEvaluation`: clear secondary OAM on dots 1-64, then copy the sprites of
 the next scanline into it, with the hardware's overflow bug. -/
-def processSpriteEvaluation (cfg : Config) (cpuCycle : UInt64) (p : Ppu) : Ppu :=
+def processSpriteEvaluation (cfg : Config) (cpuCycle : Nat) (p : Ppu) : Ppu :=
   if !p.renderingEnabled then p
   else if p.cycle < 65 then
     { p with
@@ -349,7 +349,7 @@ def processSpriteEvaluation (cfg : Config) (cpuCycle : UInt64) (p : Ppu) : Ppu :
 
 /-- `ProcessScanlineImpl`: dots 1-340 of the pre-render line and the visible lines.
 `p.cycle` is already the dot being processed. -/
-def processScanline (cfg : Config) (cpuCycle : UInt64) (cart : Cartridge) (p : Ppu) : Ppu :=
+def processScanline (cfg : Config) (cpuCycle : Nat) (cart : Cartridge) (p : Ppu) : Ppu :=
   let cycle := p.cycle
   if cycle <= 256 then
     let p := loadTileInfo cart p
@@ -547,9 +547,9 @@ def exec : M Unit := do
 
 /-- `NesPpu::Run`: catch the PPU up with the CPU's master clock. As in Mesen, at least one
 dot always runs. -/
-def run (runTo : UInt64) : M Unit := do
+def run (runTo : Nat) : M Unit := do
   let clock := (← getPpu).masterClock
-  let dots := max 1 ((runTo.toNat - clock.toNat) / 4)
+  let dots := max 1 ((runTo - clock) / 4)
   repeatM dots do
     exec
     modPpu fun p => { p with masterClock := p.masterClock + 4 }
