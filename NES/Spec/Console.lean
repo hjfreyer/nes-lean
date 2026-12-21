@@ -57,7 +57,7 @@ def softReset (inp : Input := {}) (ppuOffset : UInt8 := 1) (cpuOffset : UInt8 :=
 
 /-- Run instructions until the PPU's frame counter moves. No frame is longer than 29,781
 CPU cycles and no instruction is shorter than one cycle, so the fuel never runs out. -/
-def frameLoop (frame : UInt32) : Nat → CM Unit
+def frameLoop (frame : Nat) : Nat → CM Unit
   | 0 => pure ()
   | fuel + 1 => do
     if (← getPpu).frameCount == frame then
@@ -86,7 +86,7 @@ run. -/
 
 /-- The states `frameLoop` passes through: the console before each instruction it runs,
 in order. -/
-def frameStates (frame : UInt32) : Nat → Console → List Console
+def frameStates (frame : Nat) : Nat → Console → List Console
   | 0, _ => []
   | fuel + 1, s =>
     if s.hw.ppu.frameCount == frame then s :: frameStates frame fuel (Cpu.exec s).2 else []
